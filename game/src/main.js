@@ -471,6 +471,35 @@ function drawGate(g) { // ion gate: electric-cyan hoop
          p.x + Math.cos(a) * rx * 1.22, p.y + Math.sin(a) * ry * 1.22 + 14, "rgba(61,255,200,0.5)", 2.4);
   }
 }
+// crosswind ribbons: when a gust is pushing the airframe, streamers of
+// blown snow race sideways across the ice so the push is visible in the
+// world itself, not only on the wind readout. Ribbon speed and length
+// scale with gust strength; calm air draws nothing at all.
+function drawCrosswindRibbons() {
+  const gust = S.gust || 0;
+  if (Math.abs(gust) < 0.08) return;
+  const dir = gust > 0 ? 1 : -1;
+  const strength = Math.min(1, Math.abs(gust));
+  for (let i = 0; i < 22; i++) {
+    const z = 0.14 + ((i * 0.61803 + S.dist * 0.03) % 0.82);
+    const y = seaY(z) - 4 - (i % 5) * 7;
+    const span = (46 + strength * 150) * z;
+    const drift = ((S.t * (140 + strength * 320) * dir + i * 173) % (W + 420)) - 210;
+    const x = dir > 0 ? drift : W - drift;
+    const alpha = 0.10 + strength * 0.30 * z;
+    line(x, y, x + dir * span, y - span * 0.05, "rgba(234,246,255," + alpha.toFixed(3) + ")", 1.6 + z * 2.6);
+    line(x + dir * span * 0.55, y + 5, x + dir * span * 1.08, y + 3,
+      "rgba(140,220,255," + (alpha * 0.6).toFixed(3) + ")", 1.3 + z * 1.8);
+    if (i % 4 === 0) circ(x + dir * span, y - span * 0.05, 2 + z * 3, "#ffffff", alpha + 0.08);
+  }
+  // a small pennant on the nearest ridge flaps toward the push, the way
+  // windsocks at polar stations tell pilots which way the ice wind runs
+  const px = 196, py = 618, flap = Math.sin(S.t * 9) * 4 * strength;
+  line(px, py, px, py - 54, "#33424f", 3.5);
+  poly([[px, py - 54], [px + dir * (34 + strength * 22), py - 47 + flap], [px, py - 38]],
+    strength > 0.55 ? "#ff3b30" : "#ffb84d");
+  circ(px, py - 56, 3.6, "#ffe9a8");
+}
 function drawForeground() {
   // near snow ridges + pines cropped by the frame corners: parallax depth
   poly([[-30, PANEL_Y + 6], [-30, 646], [64, 602], [156, 630], [222, 672], [240, PANEL_Y + 6]], "#2c5378");
@@ -894,6 +923,7 @@ function draw() {
   drawRingAndRunway();
   [...S.gates].sort((a, b) => a.z - b.z).forEach(drawGate);
   drawBalloons();
+  drawCrosswindRibbons();
   drawForeground();
   ctx.restore();
   drawPlaneShadow();
@@ -1170,7 +1200,7 @@ function stageShot(name) {
   } else { // play — the cover
     S.gates = [{ x: 0.04, alt: 302, z: 0.50, hit: false }, { x: -0.52, alt: 150, z: 0.88, hit: true }];
     Object.assign(S, { mode: "play", px: -0.38, py: -0.06, bank: -0.5, spd: 147, alt: 213, hdg: 36,
-      chain: pods5, score: 1847, combo: 6, delivered: 6, hooked: 11, timeLeft: 63, whipCharge: 0.73, ringX: 0.44, ringZ: 0.48, pillars: [] });
+      chain: pods5, score: 1847, combo: 6, delivered: 6, hooked: 11, timeLeft: 63, whipCharge: 0.73, ringX: 0.44, ringZ: 0.48, pillars: [], gust: 0.55 });
     S.msg = ""; S.msgT = 0;
   }
   draw();
