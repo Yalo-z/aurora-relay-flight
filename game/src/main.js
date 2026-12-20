@@ -38,7 +38,7 @@ const S = {
   ringZ: 0.56, ringX: 0.22, ringAlt: 120, msg: "", msgT: 0,
   whipCharge: 0.72, shake: 0, flash: 0, burstT: 0, muted: false, logGrade: "", lastDropN: 0,
   balloons: [], storms: [], currents: [], islands: [], clouds: [], gulls: [], gates: [], gatesHit: 0,
-  gust: 0, gustT: 0, aurora: 0.7, spray: [], meteors: [],
+  gust: 0, gustT: 0, aurora: 0.7, spray: [], meteors: [], paused: false, help: false,
 };
 function resetWorld() {
   seed = 7;
@@ -204,6 +204,18 @@ function drawSea() { // the ice cap
     line(p.x - wdt * 0.1, y - 3 - z * 8, p.x + wdt / 2, y + 2, "#2e6ea6", 1.4 + z * 2.6, 0.5);
     line(p.x - wdt / 2, y - 2, p.x + wdt / 2, y, "#ffffff", 1.2, 0.55);
   }
+  // vertical aurora reflections: faint light columns where the curtains
+  // mirror in polished ice, breathing with the same intensity cycle
+  for (let i = 0; i < 7; i++) {
+    const cx2 = 140 + i * 168 - S.px * 46 + Math.sin(i * 2.7 + S.t * 0.4) * 14;
+    const colW = 26 + (i % 3) * 13;
+    const colTop = HORIZON + 26 + (i % 2) * 30;
+    const colBot = PANEL_Y - 60 - (i % 3) * 46;
+    poly([[cx2 - colW * 0.32, colTop], [cx2 + colW * 0.32, colTop],
+          [cx2 + colW, colBot], [cx2 - colW, colBot]],
+      i % 2 ? "rgba(61,255,200," + (0.05 + S.aurora * 0.05).toFixed(3) + ")"
+            : "rgba(56,232,255," + (0.04 + S.aurora * 0.045).toFixed(3) + ")");
+  }
   const vx = W / 2 - S.px * 90;
   for (let i = -5; i <= 5; i++) {
     if (!i) continue;
@@ -309,6 +321,19 @@ function drawStorm(st) { // blizzard wall
     const rx = p.x - s * 0.9 + i * s * 0.12, ry = p.y + s * (0.3 + (i % 4) * 0.16);
     line(rx, ry, rx - s * 0.34, ry + s * 0.10, "rgba(234,246,255,0.65)", 2.2);
   }
+  // snow devils: narrow rotating columns torn off the wall's flanks,
+  // leaning with the gust so the hazard's reach is visible before contact
+  [-0.95, 0.95].forEach(side => {
+    const baseX = p.x + side * s * 1.05;
+    const baseY2 = p.y + s * 0.95;
+    for (let i = 0; i < 9; i++) {
+      const f = i / 9;
+      const sway = Math.sin(S.t * 7 + f * 9 + side * 3) * s * 0.13 * f + S.gust * s * 0.22 * f;
+      ell(baseX + sway, baseY2 - f * s * 1.5, s * (0.30 - f * 0.17), s * 0.11,
+        "#dfeeff", 0.34 - f * 0.20);
+    }
+    ell(baseX, baseY2 + 4, s * 0.42, s * 0.10, "#ffffff", 0.4);
+  });
   if (Math.sin(S.t * 2.7 + st.x * 9) > 0.55)
     poly([[p.x + 4, p.y + s * 0.1], [p.x - s * 0.14, p.y + s * 0.48], [p.x + 2, p.y + s * 0.48],
           [p.x - s * 0.10, p.y + s * 0.86], [p.x + s * 0.22, p.y + s * 0.38], [p.x + s * 0.07, p.y + s * 0.38]], "#b8ffe9");
@@ -356,6 +381,22 @@ function drawRingAndRunway() {
   }
   poly([[p.x - rx * 0.10, baseY - ry * 0.35], [p.x + rx * 0.10, baseY - ry * 0.35],
         [p.x + rx * 0.035, baseY - 210 * p.s * 2], [p.x - rx * 0.035, baseY - 210 * p.s * 2]], "rgba(255,150,60,0.13)");
+  // touchdown zone markers and distance-remaining boards: the strip
+  // tells the pilot how much ice is left, like a real groomed runway
+  for (let i = 0; i < 3; i++) {
+    const f = 0.18 + i * 0.16;
+    const zz = S.ringZ + (farZ - S.ringZ) * f;
+    const q = proj(S.ringX, 0, zz), qy = seaY(zz);
+    const halfW = rx * 0.5 * (1 - f * 0.8);
+    ctx.fillStyle = "rgba(255,255,255,0.92)";
+    ctx.fillRect(q.x - halfW * 0.52, qy, halfW * 0.30, 3 + (1 - f) * 5);
+    ctx.fillRect(q.x + halfW * 0.22, qy, halfW * 0.30, 3 + (1 - f) * 5);
+    const boardX = q.x + halfW + 16 + (1 - f) * 10;
+    const boardW = 15 + (1 - f) * 13, boardH = 11 + (1 - f) * 9;
+    rrect(boardX, qy - boardH * 0.4, boardW, boardH, 2, "#0a1830", "#ffb84d", 1.4);
+    text(String(3 - i), boardX + boardW / 2, qy + boardH * 0.12, boardH * 0.78, "#ffb84d", "center");
+    line(boardX + boardW / 2, qy + boardH * 0.6, boardX + boardW / 2, qy + boardH * 1.05, "#33424f", 2);
+  }
   // sequenced approach flashers: a rabbit of white strobes racing down the
   // extended centreline toward the threshold, guiding the eye (and pilot) in
   for (let i = 0; i < 6; i++) {
@@ -578,6 +619,17 @@ function drawPlane() {
     ell(px2 - 3.5, py2 + 4, 3.6, 8, armed ? "#ffe9c4" : "#8fb0cc");
     if (armed) { circ(px2, py2 + 26, 9, "#ffb84d", 0.35); circ(px2, py2 + 26, 4.6, "#ffe9a8"); }
     else circ(px2, py2 + 26, 3.4, "#31496a");
+    // rack number stencilled on the pylon and a slow pulse ring on armed
+    // pods, so the salvo state survives a glance at thumbnail size
+    text(String(i + 1), px2, py2 - 16, 10, armed ? "#ffb84d" : "#8fb0cc", "center");
+    if (armed) {
+      const pulseR = 17 + Math.sin(S.t * 4.4 + i * 1.1) * 3.5;
+      ctx.beginPath();
+      ctx.ellipse(px2, py2 + 14, pulseR * 0.82, pulseR * 1.18, 0, 0, Math.PI * 2);
+      ctx.strokeStyle = "rgba(255,184,77,0.55)";
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    }
   }
   // central fuselage pod, nose away
   poly([[-44, 56], [-50, -8], [-33, -60], [-13, -86], [13, -86], [33, -60], [50, -8], [44, 56], [21, 72], [-21, 72]], WH);
@@ -736,7 +788,20 @@ function drawTitle() {
     "•  SPACE ignition-drops the salvo onto RWY 36.",
     "•  Blizzard walls knock pods loose. 90 seconds.",
   ];
-  lines.forEach((l, i) => text(l, 94, 338 + i * 28, 16.5, C.cream, "left", "normal"));
+  lines.forEach((l, i) => text(l, 94, 330 + i * 26, 16.5, C.cream, "left", "normal"));
+  // miniature route map along the card's foot: station, two ion gates,
+  // the ice runway — the whole contract in one glance
+  const mapY = 456;
+  line(110, mapY, 600, mapY, "rgba(184,255,233,0.35)", 2);
+  [[110, "STATION"], [280, "ION GATE"], [440, "SOUNDERS"], [600, "RWY 36"]].forEach((stop, i) => {
+    circ(stop[0], mapY, i === 3 ? 8 : 6, i === 3 ? C.orange : C.mint, 0.35);
+    circ(stop[0], mapY, i === 3 ? 4.6 : 3.4, i === 3 ? "#ffe9a8" : "#b8ffe9");
+    text(stop[1], stop[0], mapY - 16, 10.5, C.hud, "center");
+    if (i < 3) {
+      const midX = (stop[0] + [280, 440, 600][i]) / 2;
+      poly([[midX - 5, mapY - 5], [midX + 6, mapY], [midX - 5, mapY + 5]], "rgba(255,184,77,0.9)");
+    }
+  });
   rrect(94, 472, 320, 46, 10, C.orange);
   text("PRESS ENTER / CLICK TO FLY", 254, 496, 17, "#ffffff", "center");
 }
@@ -779,6 +844,14 @@ function drawLog() {
   ctx.strokeStyle = C.orangeDk; ctx.lineWidth = 3.5; ctx.stroke();
   text("RUNWAY LIT", 0, 0, 20, C.orangeDk, "center");
   ctx.restore();
+  const debrief = S.delivered >= 12
+    ? "Debrief: the strip glows end to end. The storm can wait."
+    : S.delivered >= 6
+      ? "Debrief: enough beacons to land by. One more relay tomorrow."
+      : S.hooked >= 6
+        ? "Debrief: pods armed but unspent — drop earlier, drop greedier."
+        : "Debrief: brush the sounders, thread the gates, then salvo.";
+  text(debrief, x + 34, y + h - 62, 14.5, "#4d6a8a", "left", "normal");
   text("Press R / ENTER to fly the relay again", x + 34, y + h - 34, 15.5, "#4d6a8a", "left", "normal");
 }
 function draw() {
@@ -812,12 +885,43 @@ function draw() {
     line(xx, yy, xx + side * -(34 + S.spd * 0.22), yy + 7, "rgba(255,255,255,0.5)", 2.6);
   }
   drawHUD(); drawPanel();
+  if (S.help) drawHelp();
+  if (S.paused && S.mode === "play") {
+    rrect(W / 2 - 150, 300, 300, 64, 12, "rgba(6,20,40,0.82)", C.amber, 2);
+    text("PAUSED", W / 2, 324, 30, "#ffffff", "center");
+    text("P to resume · H for help", W / 2, 350, 14, C.hud, "center", "normal");
+  }
   if (S.mode === "title") drawTitle();
   if (S.mode === "whip" || S.burstT > 0) drawWhipBurst();
   if (S.mode === "log") drawLog();
   S.frame = (S.frame || 0) + 1;
   if (statusEl && S.frame % 30 === 0) statusEl.textContent = "Aurora Relay. Score " + S.score + ", " + S.chain.length +
     " beacon pods armed, speed " + Math.round(S.spd) + " knots, altitude " + Math.round(S.alt) + " feet.";
+}
+
+function drawHelp() {
+  // in-flight help card: every control and rule on one panel, toggled
+  // with H so a first-time pilot never has to guess mid-salvo
+  const x = W / 2 - 300, y = 150, w = 600, h = 400;
+  rrect(x, y, w, h, 16, "rgba(6,20,40,0.90)", C.mint, 2.5);
+  text("HOW TO FLY THE RELAY", x + 36, y + 44, 27, "#ffffff", "left");
+  const rows = [
+    ["Arrows / A D W S", "bank and climb"],
+    ["Mouse", "steer (releases after 2.5 s idle)"],
+    ["SHIFT", "boost — speed trades against climb"],
+    ["SPACE / click", "ignition-drop every armed pod"],
+    ["P / H / M / R", "pause / help / mute / restart"],
+    ["Weather sounders", "brush one to arm a beacon pod"],
+    ["Ion gates", "+150, charge, and a free synced pod"],
+    ["Skim under 60 FT", "aurora charge builds faster"],
+    ["Blizzard walls", "knock two pods loose — steer clear"],
+    ["Katabatic wind", "ride the cyan band for speed + charge"],
+  ];
+  rows.forEach((r, i) => {
+    text(r[0], x + 36, y + 92 + i * 30, 16, C.amber, "left");
+    text(r[1], x + 262, y + 92 + i * 30, 16, C.cream, "left", "normal");
+  });
+  text("Press H to close", x + 36, y + h - 26, 14, C.hud, "left", "normal");
 }
 
 // ---------- sound (synthesized, optional) ----------
@@ -844,7 +948,7 @@ function startGame() {
     spd: 132, alt: 213, hdg: 36, px: 0, py: 0, whipCharge: 0.5,
     sparks: [], bank: 0, throttle: 0.62, ringZ: 0.4, ringX: 0.2, ringAlt: 120,
     shake: 0, flash: 0, burstT: 0, logGrade: "", lastDropN: 0, msg: "", msgT: 0,
-    gust: 0, gustT: 3, spray: [] });
+    gust: 0, gustT: 3, spray: [], paused: false, help: false });
   mouseT = -9;
   resetWorld(); say("ARM THE PODS — BRUSH THE SOUNDERS!");
 }
@@ -866,6 +970,7 @@ function whipDrop() { // ignition drop: salvo fans out onto the runway
   [523, 659, 784, 1046].forEach((f, i) => setTimeout(() => beep(f, 0.22, "triangle", 0.07), i * 85));
 }
 function update(dt) {
+  if (S.paused) return;
   S.t += dt;
   S.msgT = Math.max(0, S.msgT - dt); S.burstT = Math.max(0, (S.burstT || 0) - dt); S.shake = Math.max(0, S.shake - dt * 1.6); S.flash = Math.max(0, S.flash - dt * 2);
   const cruise = S.mode !== "play";
@@ -982,6 +1087,8 @@ if (typeof document !== "undefined" && document.addEventListener) {
     if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Space"].includes(e.code) && e.preventDefault) e.preventDefault();
     if (e.repeat) return;
     if (e.code === "KeyM") S.muted = !S.muted;
+    if (e.code === "KeyP" && S.mode === "play") { S.paused = !S.paused; say(S.paused ? "PAUSED — P TO RESUME" : "RESUMED"); }
+    if (e.code === "KeyH") S.help = !S.help;
     if (e.code === "Enter" && S.mode !== "play") startGame();
     if (e.code === "KeyR") startGame();
     if (e.code === "Space" && S.mode === "play") whipDrop();
