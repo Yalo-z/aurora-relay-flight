@@ -1,0 +1,959 @@
+// Aurora Relay — a chase-view polar-night flight over the ice cap.
+// Thread ion gates to sync your beacon pods, brush weather sounders to arm
+// them, dodge blizzard walls, then ignition-drop the salvo to light the
+// ice runway RWY 36. Keyboard + mouse, zero assets, zero network.
+"use strict";
+
+const W = 1280, H = 720, HORIZON = 302, PANEL_Y = 720; // ice runs to the bottom edge; instruments float
+const canvas = document.getElementById("game");
+const ctx = canvas.getContext("2d");
+canvas.width = W; canvas.height = H;
+const statusEl = document.getElementById("status");
+const params = new URLSearchParams((globalThis.location && location.search) || "");
+const SHOT = params.get("shot");
+
+// ---------- deterministic rng ----------
+let seed = (parseInt(params.get("seed") || "7", 10) || 7) >>> 0;
+function rnd() { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; }
+function rr(a, b) { return a + rnd() * (b - a); }
+const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
+const lerp = (a, b, t) => a + (b - a) * t;
+
+// ---------- palette: saturated polar night, no grey ----------
+const C = {
+  ink: "#0a1830", cream: "#f4f9ff", amber: "#ffb84d", coral: "#ff6a3c",
+  orange: "#ff7a1a", orangeDk: "#c24e00", cyan: "#38e8ff", mint: "#3dffc8",
+  violet: "#9d6bff", panelEdge: "#2b5a78", hud: "#b8ffe9",
+  hudDim: "rgba(184,255,233,0.55)", snow: "#dfeeff",
+};
+const POD_COLS = ["#ff7a1a", "#ffb84d", "#ff5a3c", "#ffd166", "#ff8c42", "#ffa62b"];
+
+// ---------- state ----------
+const S = {
+  mode: "title", t: 0, dist: 0,
+  px: 0, py: 0, bank: 0,
+  spd: 147, alt: 213, hdg: 36, throttle: 0.62,
+  chain: [], flying: [], splashes: [], sparks: [], pillars: [],
+  score: 0, combo: 1, bestCombo: 1, delivered: 0, hooked: 0, timeLeft: 90,
+  ringZ: 0.56, ringX: 0.22, ringAlt: 120, msg: "", msgT: 0,
+  whipCharge: 0.72, shake: 0, flash: 0, muted: false, logGrade: "", lastDropN: 0,
+  balloons: [], storms: [], currents: [], islands: [], clouds: [], gulls: [], gates: [], gatesHit: 0,
+};
+function resetWorld() {
+  seed = 7;
+  S.islands = []; // snow ridges / nunataks with station lights
+  for (let i = 0; i < 9; i++)
+    S.islands.push({ x: rr(-1.5, 1.5), z: 0.12 + i * 0.085 + rr(0, 0.04), s: rr(0.6, 1.5), hue: i % 3, town: rnd() > 0.45, light: rnd() > 0.7, seed: 100 + i * 137 });
+  S.clouds = []; // low blowing-snow wisps at the frame edges
+  for (let i = 0; i < 9; i++)
+    S.clouds.push({ x: (i % 2 ? 1 : -1) * rr(0.6, 1.25), y: rr(0.1, 0.7), z: rr(0.25, 1), s: rr(0.5, 1.1), warm: rnd() });
+  S.balloons = []; // weather sounders: small balloon + blinking beacon
+  for (let i = 0; i < 7; i++)
+    S.balloons.push({ x: rr(-0.75, 0.75), alt: rr(60, 340), z: 0.25 + i * 0.13, col: POD_COLS[i % 6], got: false, bob: rr(0, 6) });
+  S.storms = [{ x: 0.82, alt: 300, z: 0.55 }, { x: -0.88, alt: 180, z: 0.9 }]; // blizzard walls
+  S.currents = [{ x: -0.45, alt: 150, z: 0.4 }, { x: 0.35, alt: 260, z: 0.78 }]; // katabatic wind
+  S.gates = [{ x: 0.12, alt: 238, z: 0.50, hit: false }, { x: -0.4, alt: 165, z: 0.86, hit: false }]; // ion gates
+  S.gulls = []; // drifting snow sparkles aloft
+  for (let i = 0; i < 26; i++) S.gulls.push({ x: rr(-1, 1), y: rr(0.05, 0.6), z: rr(0.2, 1), ph: rr(0, 6) });
+}
+resetWorld();
+
+// projection: z 0 = at camera, 1 = horizon. x -1..1 lateral, alt feet.
+function proj(x, alt, z) {
+  const zz = clamp(z, 0.02, 1);
+  const sc = 1 / (0.12 + zz * 1.55);
+  const sx = W / 2 + (x - S.px * 0.55) * 560 * sc * zz * 2.2;
+  const sy = HORIZON + (150 - alt) * 0.62 * sc * zz + zz * 190 - S.py * 26;
+  return { x: sx, y: sy, s: sc * zz };
+}
+function seaY(z) { return HORIZON + Math.pow(z, 1.7) * (PANEL_Y - HORIZON + 60); }
+
+// ---------- tiny drawing helpers ----------
+function poly(pts, fill, stroke, lw) {
+  ctx.beginPath();
+  pts.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1]));
+  ctx.closePath();
+  if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+  if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = lw || 2; ctx.stroke(); }
+}
+function ell(x, y, rx, ry, fill, alpha) {
+  ctx.beginPath(); ctx.ellipse(x, y, Math.max(rx, 0.1), Math.max(ry, 0.1), 0, 0, Math.PI * 2);
+  if (alpha !== undefined) ctx.globalAlpha = alpha;
+  ctx.fillStyle = fill; ctx.fill(); ctx.globalAlpha = 1;
+}
+function circ(x, y, r, fill, alpha) { ell(x, y, r, r, fill, alpha); }
+function line(x1, y1, x2, y2, col, lw, alpha) {
+  ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2);
+  ctx.strokeStyle = col; ctx.lineWidth = lw || 2;
+  if (alpha !== undefined) ctx.globalAlpha = alpha;
+  ctx.stroke(); ctx.globalAlpha = 1;
+}
+function text(str, x, y, size, col, align, weight, alpha) {
+  ctx.font = (weight === "normal" ? "" : (weight || "bold") + " ") + size + "px 'DejaVu Sans', 'Liberation Sans', Arial, sans-serif";
+  ctx.textAlign = align || "left"; ctx.textBaseline = "middle";
+  if (alpha !== undefined) ctx.globalAlpha = alpha;
+  ctx.fillStyle = col; ctx.fillText(str, x, y); ctx.globalAlpha = 1;
+}
+function rrect(x, y, w, h, r, fill, stroke, lw) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y); ctx.lineTo(x + w - r, y); ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+  ctx.lineTo(x + w, y + h - r); ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+  ctx.lineTo(x + r, y + h); ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+  ctx.lineTo(x, y + r); ctx.quadraticCurveTo(x, y, x + r, y); ctx.closePath();
+  if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+  if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = lw || 2; ctx.stroke(); }
+}
+function grad(x0, y0, x1, y1, stops) {
+  const g = ctx.createLinearGradient(x0, y0, x1, y1);
+  stops.forEach(s => g.addColorStop(s[0], s[1]));
+  return g;
+}
+
+// ---------- scenery ----------
+function drawSky() {
+  ctx.fillStyle = grad(0, 0, 0, HORIZON + 30, [[0, "#040b26"], [0.45, "#0a1e52"], [0.78, "#123a7d"], [1, "#1b5f8a"]]);
+  ctx.fillRect(0, 0, W, HORIZON + 30);
+  const savedSeed = seed; seed = 991;
+  for (let i = 0; i < 150; i++) {
+    const x = rr(-40, W + 40) - S.px * 18, y = rr(4, HORIZON - 26), r = rr(0.7, 2.1);
+    circ(x, y, r, "#eaf6ff", rr(0.35, 0.95));
+  }
+  seed = savedSeed;
+  const mx = 1086 - S.px * 36, my = 84;
+  for (let i = 4; i > 0; i--) circ(mx, my, 30 + i * 24, "#cfe8ff", 0.045 + (4 - i) * 0.025);
+  circ(mx, my, 31, "#f2f8ff"); circ(mx - 9, my - 5, 6, "#d4e4f2"); circ(mx + 10, my + 9, 4.5, "#d4e4f2"); circ(mx + 4, my - 14, 3.4, "#d4e4f2");
+  // aurora curtains: three sine ribbons, vertical gradient, ray striations
+  const bands = [
+    { y: 58, amp: 34, h: 150, cols: ["rgba(61,255,200,0)", "rgba(61,255,200,0.34)", "rgba(56,232,255,0.18)", "rgba(157,107,255,0.10)"], ph: 0 },
+    { y: 118, amp: 26, h: 118, cols: ["rgba(56,232,255,0)", "rgba(56,232,255,0.26)", "rgba(61,255,170,0.15)", "rgba(61,255,170,0.05)"], ph: 2.1 },
+    { y: 26, amp: 20, h: 96, cols: ["rgba(157,107,255,0)", "rgba(157,107,255,0.20)", "rgba(255,107,214,0.10)", "rgba(255,107,214,0.03)"], ph: 4.0 },
+  ];
+  bands.forEach(b => {
+    const top = [], bot = [];
+    for (let i = 0; i <= 40; i++) {
+      const x = -90 + i / 40 * (W + 180);
+      const y = b.y + Math.sin(i / 40 * 5.2 + b.ph + S.t * 0.22 - S.px * 0.7) * b.amp
+              + Math.sin(i / 40 * 11.0 + b.ph * 2) * b.amp * 0.32;
+      top.push([x, y]); bot.push([x, y + b.h * (0.75 + 0.25 * Math.sin(i / 40 * 7 + b.ph))]);
+    }
+    ctx.beginPath();
+    top.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1]));
+    bot.reverse().forEach(p => ctx.lineTo(p[0], p[1]));
+    ctx.closePath();
+    ctx.fillStyle = grad(0, b.y - b.amp, 0, b.y + b.h, [[0, b.cols[0]], [0.28, b.cols[1]], [0.68, b.cols[2]], [1, b.cols[3]]]);
+    ctx.fill();
+    for (let i = 2; i < 40; i += 4) {
+      const p = top[i], q = bot[40 - i];
+      line(p[0], p[1] + b.h * 0.30, q[0], q[1], "rgba(190,255,235,0.10)", 3);
+    }
+    ctx.beginPath();
+    top.forEach((p, i) => { const y = p[1] + b.h * 0.30; i ? ctx.lineTo(p[0], y) : ctx.moveTo(p[0], y); });
+    ctx.strokeStyle = "rgba(160,255,225,0.42)"; ctx.lineWidth = 3; ctx.stroke();
+  });
+  // distant snow peaks, blue-shadowed, aurora-lit crests
+  ctx.fillStyle = "#16355f";
+  ctx.beginPath(); ctx.moveTo(-60, HORIZON);
+  const peaks = [52, 104, 64, 128, 80, 44, 108, 70, 120, 56, 92, 48];
+  peaks.forEach((p, i) => { ctx.lineTo(i * (W / 11) + 20 - S.px * 30, HORIZON - p); ctx.lineTo((i + 1) * (W / 11) - S.px * 30, HORIZON - p * 0.34); });
+  ctx.lineTo(W + 60, HORIZON); ctx.closePath(); ctx.fill();
+  peaks.forEach((p, i) => {
+    const x = i * (W / 11) + 20 - S.px * 30;
+    poly([[x, HORIZON - p], [x + 22, HORIZON - p + 20], [x + 4, HORIZON - p + 26], [x - 16, HORIZON - p + 18]], "#cfe9ff");
+    line(x - 24, HORIZON - p + 26, x, HORIZON - p, "rgba(61,255,200,0.65)", 2.4);
+  });
+}
+function drawSea() { // the ice cap
+  ctx.fillStyle = grad(0, HORIZON, 0, PANEL_Y + 40, [[0, "#8fc6e8"], [0.10, "#b5dcf6"], [0.45, "#84b6de"], [1, "#4d84b8"]]);
+  ctx.fillRect(0, HORIZON, W, PANEL_Y - HORIZON + 40);
+  const gx = 700 - S.px * 70;
+  for (let i = 0; i < 42; i++) { // aurora reflection shimmer
+    const z = (i / 42 + (S.dist * 0.014) % (1 / 42));
+    const y = seaY(z), wdt = 10 + z * 190, off = Math.sin(i * 12.9898) * wdt * 0.75;
+    line(gx + off - wdt * 0.34, y, gx + off + wdt * 0.34, y, i % 3 ? "#3dffc8" : "#38e8ff", 1 + z * 3.2, 0.10 + z * 0.34);
+  }
+  for (let i = 0; i < 90; i++) { // sastrugi streaks rushing past
+    const z = ((i * 0.61803 + S.dist * 0.045) % 1);
+    const x = ((i * 0.754877) % 1) * 2 - 1;
+    const p = proj(x * 1.5, 0, 1 - z * 0.92);
+    const len = 6 + (1 - z) * 72;
+    line(p.x - len / 2, seaY(1 - z * 0.92), p.x + len / 2, seaY(1 - z * 0.92), "#ffffff", 1 + (1 - z) * 2.6, 0.12 + (1 - z) * 0.34);
+  }
+  for (let i = 0; i < 16; i++) { // pressure-ridge cracks
+    const z = ((i * 0.381966 + S.dist * 0.03) % 1), zz = 0.08 + z * 0.9;
+    const x = ((i * 0.61803) % 1) * 2 - 1, p = proj(x * 1.35, 0, zz), y = seaY(zz);
+    const wdt = 18 + z * 150;
+    line(p.x - wdt / 2, y, p.x - wdt * 0.1, y - 3 - z * 8, "#2e6ea6", 1.4 + z * 2.6, 0.5);
+    line(p.x - wdt * 0.1, y - 3 - z * 8, p.x + wdt / 2, y + 2, "#2e6ea6", 1.4 + z * 2.6, 0.5);
+    line(p.x - wdt / 2, y - 2, p.x + wdt / 2, y, "#ffffff", 1.2, 0.55);
+  }
+  const vx = W / 2 - S.px * 90;
+  for (let i = -5; i <= 5; i++) {
+    if (!i) continue;
+    line(vx + i * 26, HORIZON + 4, vx + i * 300, PANEL_Y + 30, "#ffffff", i % 2 ? 1.4 : 2.2, 0.14);
+  }
+  for (let i = 0; i < 9; i++) {
+    const z = ((i / 9 + S.dist * 0.05) % 1), y = seaY(0.06 + z * 0.92), wdt = 6 + z * 120;
+    ell(vx, y, wdt, 2.5 + z * 6, "#ffb84d", 0.10 + z * 0.30);
+  }
+}
+function drawIsland(isl) { // snow ridge / nunatak, maybe a lit research station
+  const p = proj(isl.x, 0, isl.z);
+  const baseY = seaY(isl.z);
+  const wdt = 330 * isl.s * p.s * 1.22, hgt = 96 * isl.s * p.s * 1.22;
+  if (wdt < 14 || p.x < -wdt || p.x > W + wdt) return;
+  ell(p.x, baseY + hgt * 0.10, wdt * 0.58, hgt * 0.15, "#5f96c4", 0.45);
+  poly([[p.x - wdt / 2, baseY], [p.x - wdt * 0.30, baseY - hgt * 0.62], [p.x - wdt * 0.08, baseY - hgt],
+        [p.x + wdt * 0.22, baseY - hgt * 0.78], [p.x + wdt / 2, baseY]], "#7fb2dc");
+  poly([[p.x - wdt * 0.30, baseY - hgt * 0.62], [p.x - wdt * 0.08, baseY - hgt], [p.x + wdt * 0.22, baseY - hgt * 0.78],
+        [p.x + wdt * 0.10, baseY - hgt * 0.34], [p.x - wdt * 0.16, baseY - hgt * 0.30]], "#bfe2fa");
+  poly([[p.x - wdt * 0.08, baseY - hgt], [p.x + wdt * 0.10, baseY - hgt * 0.86], [p.x - wdt * 0.02, baseY - hgt * 0.66]], "#ffffff");
+  line(p.x - wdt * 0.30, baseY - hgt * 0.62, p.x - wdt * 0.08, baseY - hgt, "rgba(61,255,200,0.55)", Math.max(1.2, hgt * 0.022));
+  const savedSeed = seed; seed = isl.seed || 100;
+  for (let i = 0; i < 14; i++) {
+    const tx = p.x + rr(-0.42, 0.42) * wdt, ty = baseY - rr(0.02, 0.30) * hgt, ts = hgt * rr(0.07, 0.14);
+    poly([[tx, ty - ts], [tx - ts * 0.4, ty], [tx + ts * 0.4, ty]], "#0d2f3a");
+    poly([[tx, ty - ts], [tx - ts * 0.2, ty - ts * 0.55], [tx + ts * 0.2, ty - ts * 0.55]], "#eaf6ff");
+  }
+  seed = savedSeed;
+  if (isl.town) { // research station: orange modules on stilts, lit windows
+    for (let i = 0; i < 6; i++) {
+      const hx = p.x - wdt * 0.26 + i * wdt * 0.095, hy = baseY - hgt * (0.05 + (i % 2) * 0.05);
+      const hw = wdt * 0.082, hh = hgt * 0.15;
+      line(hx + hw * 0.2, hy, hx + hw * 0.2, hy + hgt * 0.07, "#33424f", Math.max(1, wdt * 0.006));
+      line(hx + hw * 0.8, hy, hx + hw * 0.8, hy + hgt * 0.07, "#33424f", Math.max(1, wdt * 0.006));
+      ctx.fillStyle = i % 2 ? "#ff7a1a" : "#eaf6ff"; ctx.fillRect(hx, hy - hh, hw, hh);
+      poly([[hx - 1, hy - hh], [hx + hw / 2, hy - hh - hh * 0.4], [hx + hw + 1, hy - hh]], "#ffffff");
+      if (hw > 8) { ctx.fillStyle = "#ffd166"; ctx.fillRect(hx + hw * 0.18, hy - hh * 0.62, hw * 0.24, hh * 0.34);
+                    ctx.fillRect(hx + hw * 0.58, hy - hh * 0.62, hw * 0.24, hh * 0.34); }
+    }
+    const ax = p.x + wdt * 0.30, ay = baseY - hgt * 0.08;
+    line(ax, ay, ax, ay - hgt * 0.52, "#cfe9ff", Math.max(1.4, wdt * 0.008));
+    line(ax - wdt * 0.05, ay - hgt * 0.38, ax + wdt * 0.05, ay - hgt * 0.38, "#cfe9ff", Math.max(1, wdt * 0.005));
+    const blink = Math.sin(S.t * 3.2 + isl.seed) > 0;
+    circ(ax, ay - hgt * 0.54, Math.max(2, wdt * 0.014), "#ff3b30", blink ? 0.35 : 0.08);
+    circ(ax, ay - hgt * 0.54, Math.max(1.4, wdt * 0.009), "#ff3b30", blink ? 1 : 0.35);
+  }
+  if (isl.light) { // route marker beacon: orange drum + light pillar
+    const lx = p.x + wdt * 0.36, ly = baseY - hgt * 0.16;
+    poly([[lx - wdt * 0.03, ly], [lx + wdt * 0.03, ly], [lx + wdt * 0.02, ly - hgt * 0.30], [lx - wdt * 0.02, ly - hgt * 0.30]], "#ff7a1a");
+    poly([[lx - wdt * 0.028, ly - hgt * 0.16], [lx + wdt * 0.028, ly - hgt * 0.16], [lx + wdt * 0.024, ly - hgt * 0.23], [lx - wdt * 0.024, ly - hgt * 0.23]], "#ffffff");
+    circ(lx, ly - hgt * 0.34, wdt * 0.035, "#ffd166", 0.30);
+    circ(lx, ly - hgt * 0.34, wdt * 0.02, "#ffe9a8");
+    poly([[lx - wdt * 0.012, ly - hgt * 0.34], [lx + wdt * 0.012, ly - hgt * 0.34], [lx + wdt * 0.05, ly - hgt * 1.05], [lx - wdt * 0.05, ly - hgt * 1.05]], "rgba(255,209,102,0.16)");
+  }
+}
+function drawCloud(c) { // blowing-snow wisp
+  const p = proj(c.x, 200 + c.y * 240, c.z);
+  const s = 40 * c.s * p.s * 2.1;
+  if (s < 8 || p.x < -s * 2 || p.x > W + s * 2) return;
+  ell(p.x, p.y + s * 0.16, s * 1.2, s * 0.30, "#8fc0e4", 0.55);
+  ell(p.x - s * 0.5, p.y, s * 0.66, s * 0.32, "#eaf6ff", 0.8);
+  ell(p.x + s * 0.5, p.y - s * 0.04, s * 0.72, s * 0.36, "#f4fbff", 0.85);
+  ell(p.x, p.y - s * 0.22, s * 0.7, s * 0.4, "#ffffff", 0.9);
+  ell(p.x + s * 0.2, p.y + s * 0.14, s * 0.8, s * 0.18, "#3dffc8", 0.18);
+}
+function drawCurrent(cur) { // katabatic wind band
+  const p = proj(cur.x, cur.alt, cur.z), s = 82 * p.s * 2.0;
+  for (let k = 0; k < 3; k++) {
+    ctx.beginPath();
+    for (let i = 0; i <= 24; i++) {
+      const f = i / 24, x = p.x - s + f * s * 2, y = p.y + Math.sin(f * 5.2 + S.t * 3 + k) * s * 0.16 + (k - 1) * s * 0.20;
+      i ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
+    }
+    ctx.strokeStyle = "rgba(56,232,255," + (0.55 - k * 0.14) + ")"; ctx.lineWidth = 5 - k; ctx.stroke();
+  }
+  for (let i = 0; i < 4; i++) {
+    const f = ((S.t * 0.35 + i * 0.25) % 1), x = p.x - s + f * s * 2;
+    const y = p.y + Math.sin(f * 5.2 + S.t * 3) * s * 0.16;
+    poly([[x, y - 9], [x + 16, y], [x, y + 9]], "rgba(184,255,233,0.9)");
+  }
+}
+function drawStorm(st) { // blizzard wall
+  const p = proj(st.x, st.alt, st.z), s = 66 * p.s * 2.0;
+  ell(p.x, p.y + s * 0.2, s * 1.1, s * 0.38, "#2a3f5c", 0.95);
+  ell(p.x - s * 0.5, p.y, s * 0.64, s * 0.42, "#3a5578", 0.97);
+  ell(p.x + s * 0.48, p.y - s * 0.05, s * 0.68, s * 0.46, "#31496a", 0.97);
+  ell(p.x, p.y - s * 0.34, s * 0.72, s * 0.44, "#47648c", 0.97);
+  ell(p.x, p.y - s * 0.5, s * 0.5, s * 0.3, "#5b7ca6", 0.9);
+  for (let i = 0; i < 16; i++) {
+    const rx = p.x - s * 0.9 + i * s * 0.12, ry = p.y + s * (0.3 + (i % 4) * 0.16);
+    line(rx, ry, rx - s * 0.34, ry + s * 0.10, "rgba(234,246,255,0.65)", 2.2);
+  }
+  if (Math.sin(S.t * 2.7 + st.x * 9) > 0.55)
+    poly([[p.x + 4, p.y + s * 0.1], [p.x - s * 0.14, p.y + s * 0.48], [p.x + 2, p.y + s * 0.48],
+          [p.x - s * 0.10, p.y + s * 0.86], [p.x + s * 0.22, p.y + s * 0.38], [p.x + s * 0.07, p.y + s * 0.38]], "#b8ffe9");
+}
+
+function drawRingAndRunway() {
+  // the dark ice runway ahead: RWY 36 strip with orange edge lights,
+  // threshold bars and PAPI; the salvo drop zone glows on its centreline
+  const p = proj(S.ringX, 0, S.ringZ), baseY = seaY(S.ringZ);
+  const rx = 200 * p.s * 2.0, ry = rx * 0.30, pulse = 1 + Math.sin(S.t * 4) * 0.04;
+  // groomed strip running away to the horizon
+  const far = proj(S.ringX, 0, 0.97), farY = seaY(0.97);
+  poly([[p.x - rx * 0.50, baseY + ry * 0.55], [p.x + rx * 0.50, baseY + ry * 0.55],
+        [far.x + 26, farY], [far.x - 26, farY]], "#274b73");
+  poly([[p.x - rx * 0.50, baseY + ry * 0.55], [p.x - rx * 0.42, baseY + ry * 0.55],
+        [far.x - 20, farY], [far.x - 26, farY]], "#eaf6ff");
+  poly([[p.x + rx * 0.42, baseY + ry * 0.55], [p.x + rx * 0.50, baseY + ry * 0.55],
+        [far.x + 26, farY], [far.x + 20, farY]], "#eaf6ff");
+  for (let i = 0; i < 7; i++) { // centreline dashes + edge lights receding
+    const f = i / 7, zz = S.ringZ + (0.97 - S.ringZ) * f, q = proj(S.ringX, 0, zz), qy = seaY(zz);
+    const wdt = rx * 0.50 * (1 - f * 0.82);
+    ctx.fillStyle = "#ffffff"; ctx.fillRect(q.x - 3 - (1 - f) * 7, qy, 6 + (1 - f) * 14, 3 + (1 - f) * 6);
+    circ(q.x - wdt, qy + 4, 3 + (1 - f) * 5, "#ff7a1a", 0.30); circ(q.x - wdt, qy + 4, 2 + (1 - f) * 3.4, "#ffb84d");
+    circ(q.x + wdt, qy + 4, 3 + (1 - f) * 5, "#ff7a1a", 0.30); circ(q.x + wdt, qy + 4, 2 + (1 - f) * 3.4, "#ffb84d");
+  }
+  // threshold "36" bars at the near end
+  for (let i = -2; i <= 2; i++) {
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(p.x + i * rx * 0.19 - rx * 0.045, baseY + ry * 0.34, rx * 0.09, ry * 0.26);
+  }
+  text("36", p.x, baseY + ry * 0.40, Math.max(14, rx * 0.16), "#ffffff", "center");
+  // drop-zone rings on the strip
+  for (let i = 3; i > 0; i--) {
+    ctx.beginPath(); ctx.ellipse(p.x, baseY - ry * 0.35, rx * 0.52 * pulse * (1 + i * 0.15), ry * 0.52 * pulse * (1 + i * 0.15), 0, 0, Math.PI * 2);
+    ctx.strokeStyle = "rgba(255,150,60," + (0.14 + (3 - i) * 0.10) + ")"; ctx.lineWidth = 7; ctx.stroke();
+  }
+  ctx.beginPath(); ctx.ellipse(p.x, baseY - ry * 0.35, rx * 0.52 * pulse, ry * 0.52 * pulse, 0, 0, Math.PI * 2);
+  ctx.strokeStyle = C.orange; ctx.lineWidth = 6; ctx.stroke();
+  ctx.beginPath(); ctx.ellipse(p.x, baseY - ry * 0.35, rx * 0.33, ry * 0.33, 0, 0, Math.PI * 2);
+  ctx.strokeStyle = "#fff3c4"; ctx.lineWidth = 3; ctx.stroke();
+  for (let i = 0; i < 10; i++) {
+    const a = i / 10 * Math.PI * 2 + S.t * 0.6;
+    circ(p.x + Math.cos(a) * rx * 0.52 * pulse, baseY - ry * 0.35 + Math.sin(a) * ry * 0.52 * pulse, 6.5, i % 2 ? "#38e8ff" : "#fff3c4", 0.3);
+    circ(p.x + Math.cos(a) * rx * 0.52 * pulse, baseY - ry * 0.35 + Math.sin(a) * ry * 0.52 * pulse, 4.2, i % 2 ? "#38e8ff" : "#fff3c4");
+  }
+  poly([[p.x - rx * 0.10, baseY - ry * 0.35], [p.x + rx * 0.10, baseY - ry * 0.35],
+        [p.x + rx * 0.035, baseY - 210 * p.s * 2], [p.x - rx * 0.035, baseY - 210 * p.s * 2]], "rgba(255,150,60,0.13)");
+  // PAPI left of threshold
+  for (let i = 0; i < 4; i++) {
+    const px2 = p.x - rx * 0.78 + i * rx * 0.09, py2 = baseY + ry * 0.42;
+    circ(px2, py2, 7, i < 2 ? "#ffffff" : "#ff3b30", 0.22);
+    circ(px2, py2, 3.8, i < 2 ? "#ffffff" : "#ff3b30");
+  }
+  // lit beacon pillars already planted by earlier salvos
+  S.pillars.forEach(pl => {
+    poly([[pl.x - 5, pl.y], [pl.x + 5, pl.y], [pl.x + 16, pl.y - 190], [pl.x - 16, pl.y - 190]], "rgba(255,170,70,0.20)");
+    circ(pl.x, pl.y - 6, 13, "#ffb84d", 0.35); circ(pl.x, pl.y - 6, 6, "#ffe9a8");
+    ell(pl.x, pl.y + 3, 30, 7, "#ffffff", 0.5);
+  });
+}
+function drawGate(g) { // ion gate: electric-cyan hoop
+  if (g.hit) return;
+  const p = proj(g.x, g.alt + Math.sin(S.t * 1.8 + g.z * 9) * 6, g.z);
+  const rx = 22 + g.z * 72, ry = rx * 1.16;
+  if (g.z < 0.05 || rx < 16 || p.x < -rx || p.x > W + rx) return;
+  for (let i = 3; i > 0; i--) {
+    ctx.beginPath(); ctx.ellipse(p.x, p.y, rx * (1 + i * 0.09), ry * (1 + i * 0.09), 0, 0, Math.PI * 2);
+    ctx.strokeStyle = "rgba(56,232,255," + (0.10 + (3 - i) * 0.08) + ")"; ctx.lineWidth = 7; ctx.stroke();
+  }
+  ctx.beginPath(); ctx.ellipse(p.x, p.y, rx, ry, 0, 0, Math.PI * 2);
+  ctx.strokeStyle = "#7cf7ff"; ctx.lineWidth = Math.max(4, rx * 0.075); ctx.stroke();
+  ctx.beginPath(); ctx.ellipse(p.x, p.y, rx * 0.86, ry * 0.86, 0, 0, Math.PI * 2);
+  ctx.strokeStyle = "#3dffc8"; ctx.lineWidth = Math.max(2, rx * 0.032); ctx.stroke();
+  for (let i = 0; i < 12; i++) {
+    const a = i / 12 * Math.PI * 2 + S.t * 2.2;
+    circ(p.x + Math.cos(a) * rx, p.y + Math.sin(a) * ry, Math.max(2.4, rx * 0.045), i % 2 ? "#ff7a1a" : "#ffffff");
+  }
+  [-1, 1].forEach(side => {
+    const cx = p.x + side * rx * 1.28, cy = p.y, cs = rx * 0.20;
+    poly([[cx - side * cs, cy - cs], [cx + side * cs * 0.4, cy], [cx - side * cs, cy + cs],
+          [cx - side * cs * 0.45, cy]], "rgba(124,247,255,0.9)");
+  });
+  // ion streamers trailing from the hoop rim
+  for (let i = 0; i < 6; i++) {
+    const a = i / 6 * Math.PI * 2 + S.t * 0.8;
+    line(p.x + Math.cos(a) * rx, p.y + Math.sin(a) * ry,
+         p.x + Math.cos(a) * rx * 1.22, p.y + Math.sin(a) * ry * 1.22 + 14, "rgba(61,255,200,0.5)", 2.4);
+  }
+}
+function drawForeground() {
+  // near snow ridges + pines cropped by the frame corners: parallax depth
+  poly([[-30, PANEL_Y + 6], [-30, 646], [64, 602], [156, 630], [222, 672], [240, PANEL_Y + 6]], "#4d7fae");
+  poly([[-30, 664], [64, 618], [156, 644], [212, 682], [220, PANEL_Y + 6], [-30, PANEL_Y + 6]], "#6fa3cf");
+  poly([[W + 30, PANEL_Y + 6], [W + 30, 658], [W - 72, 616], [W - 170, 648], [W - 210, PANEL_Y + 6]], "#4d7fae");
+  poly([[W + 30, 680], [W - 72, 634], [W - 154, 660], [W - 190, PANEL_Y + 6], [W + 30, PANEL_Y + 6]], "#6fa3cf");
+  const savedSeed = seed; seed = 4242;
+  for (let i = 0; i < 24; i++) {
+    const left = i < 13, tx = left ? rr(-6, 208) : W - rr(-6, 188);
+    const ty = (left ? 622 : 638) + rr(0, 64), ts = rr(16, 32);
+    poly([[tx, ty - ts], [tx - ts * 0.4, ty], [tx + ts * 0.4, ty]], "#0d2f3a");
+    poly([[tx, ty - ts], [tx - ts * 0.22, ty - ts * 0.58], [tx + ts * 0.22, ty - ts * 0.58]], "#eaf6ff");
+  }
+  seed = savedSeed;
+  [[150, 692, 190], [1130, 696, 210], [640, 704, 260]].forEach(c => {
+    ell(c[0], c[1], c[2] / 2, 15, "#ffffff", 0.22); ell(c[0] - 40, c[1] - 9, c[2] / 3, 12, "#cfeaff", 0.26);
+  });
+  // drifting snow sparkles
+  S.gulls.forEach(g => {
+    const p = proj(g.x, 300 + g.y * 200, g.z);
+    circ(p.x + Math.sin(S.t * 2 + g.ph) * 8, p.y, 1.8 + p.s * 1.6, "#ffffff", 0.35 + 0.3 * Math.sin(S.t * 5 + g.ph));
+  });
+}
+function drawSounder(x, y, s, col) {
+  // weather sounder: white balloon, orange band, instrument box, blinking beacon
+  ell(x, y - s * 2.3, s * 1.05, s * 1.28, "#f4f9ff");
+  ell(x, y - s * 2.3, s * 1.05, s * 0.34, col);
+  ell(x - s * 0.38, y - s * 2.8, s * 0.36, s * 0.55, "rgba(160,210,245,0.75)");
+  poly([[x - s * 0.15, y - s * 1.15], [x + s * 0.15, y - s * 1.15], [x, y - s * 0.85]], col);
+  line(x - s * 0.55, y - s * 1.45, x - s * 0.62, y - s * 0.55, "rgba(20,40,60,0.7)", Math.max(1, s * 0.06));
+  line(x + s * 0.55, y - s * 1.45, x + s * 0.62, y - s * 0.55, "rgba(20,40,60,0.7)", Math.max(1, s * 0.06));
+  ctx.fillStyle = "#ff7a1a"; ctx.fillRect(x - s * 0.62, y - s * 0.55, s * 1.24, s * 0.95);
+  ctx.fillStyle = "#c24e00"; ctx.fillRect(x - s * 0.62, y - s * 0.55, s * 1.24, s * 0.2);
+  ctx.strokeStyle = "#fff4c2"; ctx.lineWidth = Math.max(1.2, s * 0.09);
+  ctx.strokeRect(x - s * 0.62, y - s * 0.55, s * 1.24, s * 0.95);
+  const blink = Math.sin(S.t * 6 + x * 0.05) > 0.2;
+  circ(x, y - s * 0.08, s * 0.30, "#38e8ff", blink ? 0.4 : 0.1);
+  circ(x, y - s * 0.08, s * 0.17, blink ? "#b8ffe9" : "#2b7a8a");
+  if (s > 13) text("+", x, y + s * 0.28, s * 0.5, "#ffffff", "center");
+}
+function drawBalloons() {
+  const sorted = [...S.balloons].filter(b => !b.got).sort((a, b) => a.z - b.z);
+  sorted.forEach(b => {
+    const p = proj(b.x, b.alt + Math.sin(S.t * 1.6 + b.bob) * 9, b.z);
+    const s = 22 * p.s * 2.0;
+    if (s < 5) return;
+    ctx.beginPath(); ctx.ellipse(p.x, p.y - s * 1.2, s * 1.35, s * 1.8, 0, 0, Math.PI * 2);
+    ctx.strokeStyle = "rgba(56,232,255," + (0.35 + Math.sin(S.t * 5 + b.bob) * 0.2) + ")"; ctx.lineWidth = 2.5; ctx.stroke();
+    drawSounder(p.x, p.y, s, b.col);
+  });
+}
+function planePose() {
+  const x = W / 2 + S.px * 300, y = 420 - S.py * 88 + Math.sin(S.t * 2.1) * 4;
+  return { x, y, bank: S.bank, scale: 1 };
+}
+function drawPlaneShadow() {
+  const p = planePose();
+  const shy = clamp(p.y + 196 - S.alt * 0.34, 470, 668);
+  ell(p.x + 52, shy, 195 - S.alt * 0.22, 20, "#2e5a8a", 0.34);
+  ell(p.x + 52, shy, 125 - S.alt * 0.14, 12, "#2e5a8a", 0.34);
+}
+function drawFlying() {
+  S.flying.forEach(f => {
+    ctx.beginPath(); ctx.moveTo(f.x0, f.y0);
+    ctx.quadraticCurveTo((f.x0 + f.x1) / 2, Math.min(f.y0, f.y1) - 90, f.x, f.y);
+    ctx.strokeStyle = "rgba(255,150,60,0.35)"; ctx.lineWidth = 9; ctx.stroke();
+    ctx.strokeStyle = "#ffe9c4"; ctx.lineWidth = 3.2; ctx.stroke();
+    // beacon pod in flight: orange capsule, lit nose, finlets
+    const s = 15 * (1 - f.k * 0.4);
+    ctx.save(); ctx.translate(f.x, f.y); ctx.rotate(0.7 - f.k * 0.9);
+    ell(0, 0, s * 0.55, s * 1.25, f.col);
+    ell(0, -s * 0.95, s * 0.34, s * 0.4, "#ffe9a8");
+    circ(0, -s * 1.05, s * 0.5, "#ffb84d", 0.4);
+    poly([[-s * 0.5, s * 0.7], [-s * 1.05, s * 1.35], [-s * 0.25, s * 1.25]], "#c24e00");
+    poly([[s * 0.5, s * 0.7], [s * 1.05, s * 1.35], [s * 0.25, s * 1.25]], "#c24e00");
+    ctx.restore();
+  });
+  S.splashes.forEach(sp => { // snow burst rings where pods plant
+    for (let i = 0; i < 3; i++) {
+      ctx.beginPath(); ctx.ellipse(sp.x, sp.y, sp.r * (0.4 + i * 0.35), sp.r * 0.16 * (0.4 + i * 0.35), 0, 0, Math.PI * 2);
+      ctx.strokeStyle = "rgba(255,220,170," + (0.85 - i * 0.22) * sp.a + ")"; ctx.lineWidth = 3; ctx.stroke();
+    }
+    for (let i = 0; i < 9; i++) {
+      const a = i / 9 * Math.PI - Math.PI, d = sp.r * (0.5 + (i % 3) * 0.22);
+      circ(sp.x + Math.cos(a) * d, sp.y + Math.sin(a) * d * 0.55, 3.2, "#ffffff", sp.a);
+    }
+  });
+  S.sparks.forEach(sp => circ(sp.x, sp.y, sp.r, sp.col, sp.a));
+}
+function drawPlane() {
+  const p = planePose();
+  // twin searchlight cones raking the ice ahead (drawn under the airframe)
+  [-88, 88].forEach(off => {
+    const sx = p.x + off - S.bank * 30, sy = p.y + 6;
+    const tx = p.x + off * 1.7 - S.bank * 190, ty = clamp(p.y + 235 - S.alt * 0.3, 520, 690);
+    poly([[sx - 7, sy], [sx + 7, sy], [tx + 74, ty], [tx - 74, ty]], "rgba(255,233,168,0.13)");
+    ell(tx, ty, 78, 15, "#fff3c4", 0.20);
+  });
+  ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.bank * 0.42); ctx.scale(0.98, 0.98);
+  const WH = "#f4f9ff", OR = C.orange, OD = C.orangeDk;
+  // wingtip vortices tinted by aurora
+  [-222, 222].forEach(wx => {
+    ctx.beginPath(); ctx.moveTo(wx, -34);
+    ctx.quadraticCurveTo(wx * 1.06, 60, wx * 0.92 - S.bank * 60, 152);
+    ctx.strokeStyle = "rgba(61,255,200,0.30)"; ctx.lineWidth = 6; ctx.stroke();
+    ctx.strokeStyle = "rgba(234,246,255,0.8)"; ctx.lineWidth = 2.2; ctx.stroke();
+  });
+  // twin booms running back to the tailplane (nearest camera = widest)
+  [-118, 118].forEach(bx => {
+    poly([[bx - 13, -18], [bx + 13, -18], [bx + 17, 62], [bx - 17, 62]], WH);
+    poly([[bx - 13, -18], [bx - 4, -18], [bx - 6, 62], [bx - 17, 62]], "#cfe2f2");
+    poly([[bx - 15, 34], [bx + 15, 34], [bx + 16, 46], [bx - 16, 46]], OR);
+    // tall fin on each boom
+    poly([[bx - 14, 62], [bx + 14, 62], [bx + 9, -8], [bx - 7, -18]], OR);
+    poly([[bx - 7, -18], [bx + 9, -8], [bx + 8, 8], [bx - 5, 0]], WH);
+    text("04", bx + 1, 38, 14, "#ffffff", "center");
+  });
+  // tailplane joining the booms
+  poly([[-152, 44], [152, 44], [126, 72], [-126, 72]], OD);
+  poly([[-152, 44], [-126, 72], [-88, 64], [-112, 40]], OR);
+  poly([[152, 44], [126, 72], [88, 64], [112, 40]], OR);
+  line(-146, 56, 146, 56, "#7a3200", 2.5);
+  // skis + struts
+  [-72, 72].forEach(fx => {
+    line(fx * 0.45, 30, fx, 84, OD, 7); line(fx * 0.85, 26, fx, 84, OD, 6);
+    poly([[fx - 34, 96], [fx + 30, 96], [fx + 44, 84], [fx + 34, 104], [fx - 30, 104]], OR);
+    poly([[fx - 34, 96], [fx + 30, 96], [fx + 32, 100], [fx - 32, 100]], WH);
+    ell(fx, 108, 40, 5, "#ffffff", 0.55);
+  });
+  line(-72, 92, 72, 92, OD, 5);
+  // main wing, white with orange tips and cyan tip strips
+  poly([[-236, -54], [-52, -32], [52, -32], [236, -54], [228, -26], [52, -10], [-52, -10], [-228, -26]],
+    grad(0, -58, 0, -6, [[0, "#ffffff"], [0.55, "#e6f1fb"], [1, "#b9d2e8"]]));
+  poly([[-228, -26], [228, -26], [222, -18], [-222, -18]], "#7d9dbd");
+  poly([[-236, -54], [-178, -46], [-174, -21], [-228, -26]], OR);
+  poly([[236, -54], [178, -46], [174, -21], [228, -26]], OR);
+  poly([[-236, -54], [-208, -50], [-205, -24], [-228, -26]], "#22d3cc");
+  poly([[236, -54], [208, -50], [205, -24], [228, -26]], "#22d3cc");
+  [-198, 198].forEach(rx => { circ(rx, -36, 13, "#123a7d"); circ(rx, -36, 8.5, WH); circ(rx, -36, 4.5, OR); });
+  line(-234, -53, -54, -31, "#3dffc8", 4); line(54, -31, 234, -53, "#3dffc8", 4);
+  line(-52, -32, 52, -32, "#b8ffe9", 3);
+  line(-228, -32, -60, -16, "#8fb0cc", 2.5); line(228, -32, 60, -16, "#8fb0cc", 2.5);
+  circ(-234, -42, 6, "#ff3b30"); circ(-234, -42, 11, "#ff3b30", 0.25);
+  circ(234, -42, 6, "#30d158"); circ(234, -42, 11, "#30d158", 0.25);
+  // beacon pods under the wing: six racks, lit orange when armed/synced
+  for (let i = 0; i < 6; i++) {
+    const side = i < 3 ? -1 : 1, k = i % 3;
+    const px2 = side * (86 + k * 52), py2 = -6 + k * 2;
+    const armed = i < S.chain.length;
+    line(px2, py2 - 12, px2, py2 - 2, "#33424f", 4);
+    ell(px2, py2 + 12, 11, 17, armed ? POD_COLS[i] : "#5b7ca6");
+    ell(px2 - 3.5, py2 + 4, 3.6, 8, armed ? "#ffe9c4" : "#8fb0cc");
+    if (armed) { circ(px2, py2 + 26, 9, "#ffb84d", 0.35); circ(px2, py2 + 26, 4.6, "#ffe9a8"); }
+    else circ(px2, py2 + 26, 3.4, "#31496a");
+  }
+  // central fuselage pod, nose away
+  poly([[-44, 56], [-50, -8], [-33, -60], [-13, -86], [13, -86], [33, -60], [50, -8], [44, 56], [21, 72], [-21, 72]], WH);
+  poly([[-44, 56], [-50, -8], [-33, -60], [-19, -80], [-15, 58], [-21, 72]], "#ffffff");
+  poly([[44, 56], [50, -8], [33, -60], [19, -80], [15, 58], [21, 72]], "#cfe2f2");
+  poly([[-47, 16], [47, 16], [45, 29], [-45, 29]], OR);
+  poly([[-47, 29], [45, 29], [44, 35], [-44, 35]], "#123a7d");
+  text("RIME-04", 0, 50, 14, "#123a7d", "center");
+  // canopy with lit instruments glowing through the glass
+  ell(0, -52, 25, 27, "#0d2c46");
+  ell(0, -56, 19, 21, "#1b5f8a");
+  circ(0, -50, 9, "#f2c49b"); ell(0, -59, 10, 6.5, "#ff7a1a"); // pilot + orange parka hood
+  [[-11, -36, "#ffb84d"], [0, -33, "#3dffc8"], [11, -36, "#ffb84d"], [-6, -29, "#7cf7ff"], [6, -29, "#ffd166"]]
+    .forEach(d => { circ(d[0], d[1], 4.6, d[2], 0.35); circ(d[0], d[1], 2.2, d[2]); });
+  poly([[-17, -74], [-6, -77], [-13, -44], [-20, -47]], "rgba(255,255,255,0.55)");
+  line(0, -78, 0, -28, "#0d2c46", 3);
+  // nose engine + prop disc (round, rim-lit, offset shadow so it reads as a prop)
+  ell(0, -90, 24, 13, OD);
+  const pa = S.t * 40;
+  ell(4, -94, 78, 31, "rgba(6,16,40,0.4)");
+  ell(0, -98, 76, 30, "rgba(220,240,255,0.20)");
+  ctx.beginPath(); ctx.ellipse(0, -98, 76, 30, 0, 0, Math.PI * 2);
+  ctx.strokeStyle = "rgba(244,249,255,0.9)"; ctx.lineWidth = 4.5; ctx.stroke();
+  line(Math.cos(pa) * -72, -98 + Math.sin(pa) * -27, Math.cos(pa) * 72, -98 + Math.sin(pa) * 27, "rgba(30,40,60,0.75)", 7);
+  circ(0, -98, 8, C.amber);
+  for (let i = 0; i < 4; i++) circ(-28 + Math.sin(S.t * 9 + i) * 5, 64 + i * 17, 5 + i * 3.4, "#ffffff", 0.20 - i * 0.04);
+  ctx.restore();
+  if (S.alt < 60) [-72, 72].forEach(fx => { // snow spray off the skis
+    for (let i = 0; i < 6; i++)
+      line(p.x + fx, p.y + 92, p.x + fx + (fx < 0 ? -1 : 1) * (30 + i * 15), p.y + 100 + i * 5, "rgba(255,255,255,0.85)", 3.2);
+  });
+  // predicted salvo arc when pods are armed
+  if (S.chain.length && S.mode === "play") {
+    const rp = proj(S.ringX, 0, S.ringZ), by = seaY(S.ringZ) - 30;
+    ctx.beginPath(); ctx.moveTo(p.x, p.y + 30);
+    ctx.quadraticCurveTo((p.x + rp.x) / 2, p.y - 70, rp.x, by);
+    ctx.strokeStyle = "rgba(255,170,70,0.7)"; ctx.lineWidth = 3; ctx.stroke();
+    circ(rp.x, by, 7, C.orange);
+  }
+}
+
+// ---------- HUD + lit instrument cluster (each datum shown once) ----------
+function tape(x, y, w, h, val, unit, label, step, fmt) {
+  rrect(x, y, w, h, 8, "rgba(6,20,40,0.58)", "rgba(184,255,233,0.30)", 1.2);
+  const cy = y + h / 2;
+  for (let d = -4; d <= 4; d++) {
+    const v = Math.round((val + d * step) / step) * step;
+    if (v < 0) continue;
+    const yy = cy + (val - v) / step * (h / 9);
+    if (yy < y + 12 || yy > y + h - 12 || Math.abs(yy - cy) < 20) continue;
+    line(x + w - 16, yy, x + w - 6, yy, C.hudDim, 1.5);
+    text(fmt(v), x + w - 20, yy, 13, C.hud, "right", "bold", 0.85);
+  }
+  poly([[x + w - 2, cy - 11], [x + w + 12, cy], [x + w - 2, cy + 11]], C.amber);
+  rrect(x + 4, cy - 17, w - 26, 34, 5, "rgba(255,150,60,0.16)", C.amber, 1.5);
+  text(fmt(Math.round(val)), x + (w - 22) / 2, cy - 1, 21, "#ffffff", "center");
+  text(label + " " + unit, x + w / 2, y - 13, 13, C.hud, "center");
+}
+function drawHUD() {
+  const hx = W / 2 - 230, hy = 14, hw = 460;
+  rrect(hx, hy, hw, 40, 9, "rgba(6,20,40,0.58)", "rgba(184,255,233,0.30)", 1.2);
+  for (let d = -60; d <= 60; d += 10) {
+    const v = ((Math.round(S.hdg / 10) * 10 + d) % 360 + 360) % 360;
+    const xx = W / 2 + (d - (S.hdg - Math.round(S.hdg / 10) * 10)) * 3.4;
+    line(xx, hy + 30, xx, hy + 40, C.hudDim, 1.5);
+    const lab = v === 0 ? "N" : v === 90 ? "E" : v === 180 ? "S" : v === 270 ? "W" : String(v / 10).padStart(2, "0");
+    text(lab, xx, hy + 17, v % 90 === 0 ? 17 : 13, v % 90 === 0 ? C.amber : C.hud, "center");
+  }
+  poly([[W / 2 - 9, hy + 40], [W / 2 + 9, hy + 40], [W / 2, hy + 52]], C.amber);
+  rrect(W / 2 - 52, hy + 56, 104, 30, 6, "rgba(255,150,60,0.16)", C.amber, 1.5);
+  text("HDG " + String(Math.round(S.hdg)).padStart(3, "0") + "°", W / 2, hy + 72, 16, "#ffffff", "center");
+  if (S.mode !== "title") tape(20, 168, 76, 252, S.spd, "KT", "SPD", 20, v => String(v));
+  if (S.mode !== "log") tape(W - 96, 168, 76, 252, S.alt, "FT", "ALT", 100, v => String(v));
+  rrect(14, 14, 196, 66, 10, "rgba(6,20,40,0.42)");
+  text(String(S.score).padStart(6, "0"), 26, 40, 29, "#ffffff", "left");
+  text("SYNC ×" + S.combo + " · " + S.delivered + " LIT", 27, 68, 13.5, C.mint, "left");
+  const mm = Math.floor(Math.max(S.timeLeft, 0) / 60), ss = Math.floor(Math.max(S.timeLeft, 0) % 60);
+  rrect(W - 150, 14, 136, 66, 10, "rgba(6,20,40,0.42)");
+  text(mm + ":" + String(ss).padStart(2, "0"), W - 26, 40, 29, S.timeLeft < 15 ? C.coral : "#ffffff", "right");
+  text("PODS " + S.chain.length + "/6", W - 27, 68, 13.5, C.amber, "right");
+  if (S.msgT > 0 && S.mode !== "whip") {
+    ctx.globalAlpha = clamp(S.msgT, 0, 1);
+    text(S.msg, W / 2, 124, 25, C.amber, "center");
+    ctx.globalAlpha = 1;
+  }
+}
+function gauge(cx, cy, r, frac, label, val, col) {
+  circ(cx, cy, r + 9, "rgba(255,150,60,0.20)"); circ(cx, cy, r + 4, "rgba(255,209,102,0.16)");
+  circ(cx, cy, r, "#08182c");
+  ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2);
+  ctx.strokeStyle = C.panelEdge; ctx.lineWidth = 3; ctx.stroke();
+  for (let i = 0; i <= 10; i++) {
+    const a = Math.PI * 0.75 + i / 10 * Math.PI * 1.5;
+    line(cx + Math.cos(a) * (r - 9), cy + Math.sin(a) * (r - 9), cx + Math.cos(a) * (r - 3), cy + Math.sin(a) * (r - 3), C.hudDim, 1.6);
+  }
+  ctx.beginPath(); ctx.arc(cx, cy, r - 6, Math.PI * 0.75, Math.PI * 0.75 + clamp(frac, 0, 1) * Math.PI * 1.5);
+  ctx.strokeStyle = col; ctx.lineWidth = 4; ctx.stroke();
+  const na = Math.PI * 0.75 + clamp(frac, 0, 1) * Math.PI * 1.5;
+  line(cx, cy, cx + Math.cos(na) * (r - 17), cy + Math.sin(na) * (r - 17), "#ffffff", 3);
+  circ(cx, cy, 4.5, C.amber);
+  rrect(cx - 24, cy + r * 0.42 - 11, 48, 22, 5, "#061222", C.panelEdge, 1);
+  text(val, cx, cy + r * 0.42, 14, "#ffffff", "center");
+  text(label, cx, cy + r + 13, 11.5, C.hudDim, "center");
+}
+function drawPanel() {
+  const cy = H - 72, ax = 74;
+  circ(ax, cy, 46, "rgba(6,20,40,0.45)");
+  circ(ax, cy, 40, "#1b5f8a");
+  ctx.beginPath(); ctx.arc(ax, cy, 37, -S.bank * 0.42 + S.py * 0.35, Math.PI - S.bank * 0.42 + S.py * 0.35);
+  ctx.closePath(); ctx.fillStyle = "#eaf6ff"; ctx.fill();
+  line(ax - 34, cy + S.py * 10 + S.bank * 16, ax + 34, cy + S.py * 10 - S.bank * 16, "#0a1830", 2.5);
+  [-16, 16].forEach(d => line(ax - 12, cy + d + S.py * 10, ax + 12, cy + d + S.py * 10, "rgba(10,24,48,0.7)", 1.6));
+  poly([[ax - 26, cy], [ax - 8, cy], [ax, cy + 7], [ax + 8, cy], [ax + 26, cy]], "rgba(0,0,0,0)", C.amber, 3.5);
+  ctx.beginPath(); ctx.arc(ax, cy, 42, 0, Math.PI * 2); ctx.strokeStyle = "rgba(255,184,77,0.75)"; ctx.lineWidth = 2.5; ctx.stroke();
+  text("ATTITUDE", ax, cy + 56, 11, C.hud, "center");
+  circ(176, cy, 44, "rgba(6,20,40,0.45)");
+  gauge(176, cy, 38, S.chain.length / 6, "POD SYNC", S.chain.length + " / 6", C.orange);
+  const kx = 272;
+  circ(kx, cy, 44, "rgba(6,20,40,0.45)");
+  circ(kx, cy, 38, "rgba(6,20,40,0.88)");
+  ctx.beginPath(); ctx.arc(kx, cy, 38, 0, Math.PI * 2); ctx.strokeStyle = "rgba(184,255,233,0.5)"; ctx.lineWidth = 2.5; ctx.stroke();
+  ["N", "E", "S", "W"].forEach((L, i) => {
+    const a = -Math.PI / 2 + i * Math.PI / 2 - S.hdg * Math.PI / 180;
+    text(L, kx + Math.cos(a) * 26, cy + Math.sin(a) * 26, 14, L === "N" ? C.coral : C.hud, "center");
+  });
+  poly([[kx - 7, cy - 34], [kx + 7, cy - 34], [kx, cy - 22]], C.amber);
+  circ(kx, cy, 4, C.amber);
+  text("COMPASS " + String(Math.round(S.hdg)).padStart(3, "0") + "°", kx, cy + 53, 11, C.hud, "center");
+  const bx = W - 356, bw = 330, by = H - 64;
+  rrect(bx - 14, by - 44, bw + 28, 84, 10, "rgba(6,20,40,0.42)");
+  text("AURORA CHARGE", bx, by - 22, 12.5, C.hud, "left");
+  text(Math.round(clamp(S.whipCharge, 0, 1) * 100) + "%", bx + bw, by - 22, 14, "#ffffff", "right");
+  rrect(bx, by - 10, bw, 20, 7, "rgba(6,20,40,0.55)", "rgba(184,255,233,0.4)", 1.5);
+  const wf = clamp(S.whipCharge, 0, 1);
+  if (wf > 0.02) rrect(bx + 3, by - 7, (bw - 6) * wf, 14, 5, grad(bx, 0, bx + bw, 0, [[0, "#38e8ff"], [0.6, "#3dffc8"], [1, "#ffb84d"]]));
+  text("skim the ice <60 FT to charge", bx, by + 26, 12, C.hudDim, "left");
+}
+
+// ---------- overlays ----------
+function drawTitle() {
+  rrect(56, 122, 612, 408, 18, "rgba(6,20,40,0.80)", C.mint, 2.5);
+  text("AURORA", 92, 196, 74, "#ffffff", "left");
+  text("RELAY", 92, 262, 74, C.mint, "left");
+  text("Light the ice runway before the storm closes in.", 94, 308, 19, C.hud, "left", "normal");
+  const lines = [
+    "•  Brush weather sounders to arm your beacon pods.",
+    "•  Thread ion gates: SYNC ×1…×6, greed pays.",
+    "•  Skim the ice to charge, ride the katabatic wind.",
+    "•  SPACE ignition-drops the salvo onto RWY 36.",
+    "•  Blizzard walls knock pods loose. 90 seconds.",
+  ];
+  lines.forEach((l, i) => text(l, 94, 338 + i * 28, 16.5, C.cream, "left", "normal"));
+  rrect(94, 472, 320, 46, 10, C.orange);
+  text("PRESS ENTER / CLICK TO FLY", 254, 496, 17, "#ffffff", "center");
+}
+function drawWhipBurst() {
+  ctx.save(); ctx.translate(W / 2, 196); ctx.rotate(-0.045);
+  for (let i = 0; i < 12; i++) {
+    const a = i / 12 * Math.PI * 2;
+    line(Math.cos(a) * 230, Math.sin(a) * 44, Math.cos(a) * 292, Math.sin(a) * 58, C.amber, 5, 0.8);
+  }
+  text("IGNITION DROP!", 0, 0, 68, C.amber, "center");
+  text("IGNITION DROP!", -3, -3, 68, "#ffffff", "center");
+  ctx.restore();
+  text((S.lastDropN || 5) + " pods × SYNC ×" + S.combo + "  →  +" + ((S.lastDropN || 5) * 120 * S.combo) + "  ·  runway lit!", W / 2, 252, 24, "#ffffff", "center");
+  const rp = proj(S.ringX, 0, S.ringZ), by = seaY(S.ringZ) - 30;
+  [[150, 42, 0.85, 4], [205, 56, 0.45, 2.5]].forEach(r => {
+    ctx.beginPath(); ctx.ellipse(rp.x, by, r[0], r[1], 0, 0, Math.PI * 2);
+    ctx.strokeStyle = "rgba(255,220,170," + r[2] + ")"; ctx.lineWidth = r[3]; ctx.stroke(); });
+  text("+600", rp.x - 92, by - 84, 21, "#ffe875", "center");
+  text("+600", rp.x + 98, by - 106, 21, "#ffe875", "center");
+}
+function drawLog() {
+  const x = 742, y = 118, w = 470, h = 420;
+  rrect(x, y, w, h, 14, "rgba(244,249,255,0.97)", "#ff7a1a", 3);
+  text("FLIGHT LOG", x + 34, y + 46, 31, C.ink, "left");
+  text("Aurora Relay · RIME-04 · RWY 36 ICE", x + 34, y + 80, 15, "#4d6a8a", "left", "normal");
+  line(x + 34, y + 100, x + w - 34, y + 100, "#c4d8ea", 2);
+  const rows = [
+    ["Pods armed", String(S.hooked)], ["Beacons lit", String(S.delivered)],
+    ["Best SYNC", "×" + S.bestCombo], ["Final score", String(S.score)],
+    ["Landing", S.logGrade || "GREASED · SKIS DOWN"],
+  ];
+  rows.forEach((r, i) => {
+    text(r[0], x + 34, y + 138 + i * 44, 18, "#4d6a8a", "left", "normal");
+    text(r[1], x + w - 34, y + 138 + i * 44, 21, C.ink, "right");
+    line(x + 34, y + 156 + i * 44, x + w - 34, y + 156 + i * 44, "#dceaf6", 1.5);
+  });
+  ctx.save(); ctx.translate(x + w - 104, y + 46); ctx.rotate(-0.16);
+  ctx.beginPath(); ctx.ellipse(0, 0, 80, 30, 0, 0, Math.PI * 2);
+  ctx.strokeStyle = C.orangeDk; ctx.lineWidth = 3.5; ctx.stroke();
+  text("RUNWAY LIT", 0, 0, 20, C.orangeDk, "center");
+  ctx.restore();
+  text("Press R / ENTER to fly the relay again", x + 34, y + h - 34, 15.5, "#4d6a8a", "left", "normal");
+}
+function draw() {
+  ctx.save();
+  if (S.shake > 0) ctx.translate((rnd() - 0.5) * S.shake * 14, (rnd() - 0.5) * S.shake * 10);
+  ctx.save(); // chase camera rolls with the bank; HUD stays level
+  ctx.translate(W / 2, H * 0.44); ctx.rotate(-S.bank * 0.30); ctx.scale(1.09, 1.09);
+  ctx.translate(-W / 2, -H * 0.44);
+  drawSky(); drawSea();
+  [...S.islands].sort((a, b) => a.z - b.z).forEach(drawIsland);
+  [[HORIZON - 66, 44, 0.06], [HORIZON - 30, 50, 0.11], [HORIZON + 10, 42, 0.08]].forEach(band => {
+    ctx.globalAlpha = band[2]; ctx.fillStyle = "#7fd8ff";
+    ctx.fillRect(-90, band[0], W + 180, band[1]); ctx.globalAlpha = 1;
+  });
+  S.currents.forEach(drawCurrent);
+  [...S.clouds].sort((a, b) => a.z - b.z).forEach(drawCloud);
+  S.storms.forEach(drawStorm);
+  drawRingAndRunway();
+  [...S.gates].sort((a, b) => a.z - b.z).forEach(drawGate);
+  drawBalloons();
+  drawForeground();
+  ctx.restore();
+  drawPlaneShadow(); drawFlying(); drawPlane();
+  ctx.restore();
+  if (S.flash > 0) { ctx.fillStyle = "rgba(255,230,190," + S.flash * 0.35 + ")"; ctx.fillRect(0, 0, W, H); }
+  if (S.spd > 165 && S.mode !== "log") for (let i = 0; i < 14; i++) {
+    const side = i % 2 ? 1 : -1, yy = 90 + ((i * 137 + S.dist * 260) % 470);
+    const xx = side < 0 ? 8 + (i * 53) % 90 : W - 8 - (i * 61) % 90;
+    line(xx, yy, xx + side * -(34 + S.spd * 0.22), yy + 7, "rgba(255,255,255,0.5)", 2.6);
+  }
+  drawHUD(); drawPanel();
+  if (S.mode === "title") drawTitle();
+  if (S.mode === "whip") drawWhipBurst();
+  if (S.mode === "log") drawLog();
+  S.frame = (S.frame || 0) + 1;
+  if (statusEl && S.frame % 30 === 0) statusEl.textContent = "Aurora Relay. Score " + S.score + ", " + S.chain.length +
+    " beacon pods armed, speed " + Math.round(S.spd) + " knots, altitude " + Math.round(S.alt) + " feet.";
+}
+
+// ---------- sound (synthesized, optional) ----------
+let AC = null;
+function beep(f, d, type, g) {
+  if (S.muted || SHOT) return;
+  try {
+    AC = AC || new (globalThis.AudioContext || globalThis.webkitAudioContext)();
+    const o = AC.createOscillator(), gn = AC.createGain();
+    o.type = type || "sine"; o.frequency.value = f;
+    gn.gain.setValueAtTime(g || 0.06, AC.currentTime);
+    gn.gain.exponentialRampToValueAtTime(0.001, AC.currentTime + d);
+    o.connect(gn); gn.connect(AC.destination); o.start(); o.stop(AC.currentTime + d);
+  } catch (e) { /* no audio */ }
+}
+
+// ---------- gameplay ----------
+const keys = {};
+let mouseX = null, mouseY = null, mouseT = -9;
+function say(msg) { S.msg = msg; S.msgT = 2.2; }
+function startGame() {
+  Object.assign(S, { mode: "play", score: 0, combo: 1, bestCombo: 1, delivered: 0, hooked: 0,
+    timeLeft: 90, chain: [], flying: [], splashes: [], pillars: [], gatesHit: 0,
+    spd: 132, alt: 213, hdg: 36, px: 0, py: 0, whipCharge: 0.5 });
+  resetWorld(); say("ARM THE PODS — BRUSH THE SOUNDERS!");
+}
+function whipDrop() { // ignition drop: salvo fans out onto the runway
+  if (!S.chain.length) { say("NO PODS ARMED — BRUSH A SOUNDER"); beep(180, 0.18, "square", 0.04); return; }
+  const rp = proj(S.ringX, 0, S.ringZ), by = seaY(S.ringZ) - 30, p = planePose();
+  const n = S.chain.length;
+  S.chain.forEach((c, i) => {
+    const side = i < 3 ? -1 : 1, k = i % 3;
+    const x0 = p.x + side * (86 + k * 52), y0 = p.y + 24;
+    S.flying.push({ col: c.col, k: -i * 0.09, x: x0, y: y0, x0, y0,
+      x1: rp.x + (i - (n - 1) / 2) * 54, y1: by + (i % 2) * 12 });
+  });
+  const aim = 1 - clamp(Math.abs(S.px - S.ringX) * 0.8 + Math.abs(S.alt - S.ringAlt) / 600 + Math.abs(S.ringZ - 0.72) * 0.9, 0, 1);
+  const pts = Math.round(n * 120 * S.combo * (0.45 + aim * 0.85) * (0.7 + S.whipCharge * 0.6));
+  S.score += pts; S.delivered += n; S.lastDropN = n; S.bestCombo = Math.max(S.bestCombo, S.combo);
+  say("IGNITION DROP +" + pts + (aim > 0.8 ? " · RUNWAY LIT!" : ""));
+  S.chain = []; S.combo = 1; S.whipCharge = 0; S.shake = 0.5; S.flash = 0.7;
+  [523, 659, 784, 1046].forEach((f, i) => setTimeout(() => beep(f, 0.22, "triangle", 0.07), i * 85));
+}
+function update(dt) {
+  S.t += dt;
+  S.msgT = Math.max(0, S.msgT - dt); S.shake = Math.max(0, S.shake - dt * 1.6); S.flash = Math.max(0, S.flash - dt * 2);
+  const cruise = S.mode !== "play";
+  let steer = 0, climb = 0;
+  if (!cruise) {
+    if (keys.ArrowLeft || keys.KeyA) steer -= 1;
+    if (keys.ArrowRight || keys.KeyD) steer += 1;
+    if (keys.ArrowUp || keys.KeyW) climb += 1;
+    if (keys.ArrowDown || keys.KeyS) climb -= 1;
+    if (mouseX !== null && S.t - mouseT < 2.5) { steer += clamp((mouseX - 0.5) * 2.4, -1, 1); climb += clamp((0.45 - mouseY) * 2.4, -1, 1); }
+  } else { steer = Math.sin(S.t * 0.5) * 0.35; climb = Math.sin(S.t * 0.37) * 0.3; }
+  S.bank = lerp(S.bank, clamp(steer, -1, 1), dt * 4.5);
+  S.px = clamp(S.px + S.bank * dt * 0.85, -1, 1);
+  S.py = clamp(S.py + clamp(climb, -1, 1) * dt * 0.8, -1, 1);
+  S.hdg = ((S.hdg + S.bank * dt * 26) % 360 + 360) % 360;
+  const boost = !cruise && (keys.ShiftLeft || keys.ShiftRight);
+  S.throttle = lerp(S.throttle, boost ? 1 : 0.62, dt * 2);
+  const targetSpd = 96 + S.throttle * 118 - S.chain.length * 3 - Math.max(climb, 0) * 16;
+  S.spd = lerp(S.spd, targetSpd, dt * 1.4);
+  S.alt = clamp(lerp(S.alt, 213 + S.py * 230, dt * 1.8), 18, 520);
+  S.dist += S.spd * dt * 0.09;
+  if (S.alt < 60 && !cruise) S.whipCharge = clamp(S.whipCharge + dt * 0.16, 0, 1);
+  const flow = dt * (0.028 + S.spd / 5200);
+  S.islands.forEach(i => { i.z += flow * 0.55; if (i.z > 0.98) { i.z = 0.10; i.x = rr(-1.5, 1.5); i.seed = Math.round(rr(1, 9999)); } });
+  S.clouds.forEach(c => { c.z += flow * 1.25; if (c.z > 1.0) { c.z = 0.12; c.x = (rnd() > 0.5 ? 1 : -1) * rr(0.6, 1.25); } });
+  S.gulls.forEach(g => { g.z += flow; if (g.z > 1) { g.z = 0.12; g.x = rr(-1, 1); } });
+  S.ringZ += flow * 0.8; if (S.ringZ > 0.96) { S.ringZ = 0.24; S.ringX = rr(-0.55, 0.55); S.ringAlt = rr(70, 220); S.pillars = []; }
+  // flying pods land and plant light pillars (also in cruise so bursts finish)
+  S.flying = S.flying.filter(f => {
+    f.k += dt * 1.5; if (f.k < 0) return true;
+    const k = clamp(f.k, 0, 1);
+    f.x = lerp(f.x0, f.x1, k); f.y = lerp(f.y0, f.y1, k) - Math.sin(k * Math.PI) * 130;
+    if (k >= 1) {
+      S.splashes.push({ x: f.x1, y: f.y1, r: 12, a: 1 });
+      S.pillars.push({ x: f.x1, y: f.y1 }); if (S.pillars.length > 6) S.pillars.shift();
+      beep(300, 0.14, "sine", 0.05); return false;
+    }
+    return true;
+  });
+  S.splashes = S.splashes.filter(sp => { sp.r += dt * 90; sp.a -= dt * 0.8; return sp.a > 0; });
+  if (S.sparks.length > 180) S.sparks.splice(0, S.sparks.length - 180);
+  S.sparks = S.sparks.filter(sp => { sp.x += (sp.vx || 0) * dt; sp.y += (sp.vy || 0) * dt; sp.a -= dt * 1.4; return sp.a > 0; });
+  if (cruise) return;
+  S.timeLeft -= dt;
+  if (S.timeLeft <= 0) {
+    S.mode = "log"; S.logGrade = S.delivered >= 12 ? "GREASED · SKIS DOWN" : S.delivered >= 6 ? "FIRM · SNOW SPRAY" : "WHITEOUT · ROUGH";
+    beep(392, 0.4, "triangle", 0.07); return;
+  }
+  S.balloons.forEach(b => {
+    b.z += flow * 1.05;
+    if (b.z > 0.98) { b.z = rr(0.12, 0.3); b.x = rr(-0.75, 0.75); b.alt = rr(60, 340); b.got = false; }
+    if (!b.got && b.z > 0.78 && Math.abs(b.x - S.px) < 0.30 && Math.abs(b.alt - S.alt) < 105) {
+      b.got = true;
+      if (S.chain.length < 6) {
+        S.chain.push({ col: b.col }); S.hooked++; S.combo = Math.min(1 + S.chain.length, 7);
+        say("POD ARMED " + S.chain.length + "/6 · SYNC ×" + S.combo);
+        beep(660 + S.chain.length * 90, 0.16, "triangle", 0.07);
+        for (let i = 0; i < 10; i++) S.sparks.push({ x: W / 2 + S.px * 300, y: 380, r: rr(2, 4.5), col: C.amber, a: 1, vx: rr(-90, 90), vy: rr(-70, 30) });
+      } else { S.score += 60; say("ALL PODS ARMED — +60 BONUS"); }
+    }
+  });
+  S.gates.forEach(g => { g.z += flow * 1.02;
+    if (g.z > 0.98) { g.z = rr(0.14, 0.3); g.x = rr(-0.6, 0.6); g.alt = rr(90, 340); g.hit = false; }
+    if (!g.hit && g.z > 0.78 && Math.pow((g.x - S.px) / 0.30, 2) + Math.pow((g.alt - S.alt) / 95, 2) <= 1) {
+      g.hit = true; S.gatesHit++; S.score += 150;
+      S.whipCharge = clamp(S.whipCharge + 0.34, 0, 1);
+      if (S.chain.length < 6) { S.chain.push({ col: POD_COLS[S.chain.length] }); S.hooked++; }
+      S.combo = Math.min(1 + S.chain.length, 7);
+      say("ION GATE +150 · POD SYNCED ×" + S.combo); beep(880, 0.2, "triangle", 0.07);
+      for (let i = 0; i < 12; i++) S.sparks.push({ x: W / 2 + S.px * 300 + rr(-70, 70), y: 360 + rr(-60, 60), r: rr(2, 4.5), col: C.mint, a: 1, vx: rr(-70, 70), vy: rr(-50, 40) });
+    } });
+  S.currents.forEach(c => { c.z += flow; if (c.z > 0.98) { c.z = 0.15; c.x = rr(-0.6, 0.6); }
+    if (c.z > 0.78 && Math.abs(c.x - S.px) < 0.34 && Math.abs(c.alt - S.alt) < 110) {
+      S.whipCharge = clamp(S.whipCharge + dt * 0.5, 0, 1); S.spd += dt * 26; } });
+  S.storms.forEach(st => { st.z += flow * 0.9; if (st.z > 0.98) { st.z = 0.15; st.x = rr(-0.9, 0.9); }
+    if (st.z > 0.78 && Math.abs(st.x - S.px) < 0.3 && Math.abs(st.alt - S.alt) < 120 && S.chain.length) {
+      S.chain = S.chain.slice(0, Math.max(0, S.chain.length - 2)); S.combo = 1 + S.chain.length;
+      S.shake = 1; say("BLIZZARD WALL KNOCKED PODS LOOSE!"); beep(90, 0.5, "sawtooth", 0.08); st.z = 0.15; } });
+}
+
+// ---------- input ----------
+if (typeof document !== "undefined" && document.addEventListener) {
+  document.addEventListener("keydown", e => {
+    keys[e.code] = true;
+    if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Space"].includes(e.code) && e.preventDefault) e.preventDefault();
+    if (e.repeat) return;
+    if (e.code === "KeyM") S.muted = !S.muted;
+    if (e.code === "Enter" && S.mode !== "play") startGame();
+    if (e.code === "KeyR") startGame();
+    if (e.code === "Space" && S.mode === "play") whipDrop();
+  });
+  document.addEventListener("keyup", e => { keys[e.code] = false; });
+}
+if (canvas.addEventListener) {
+  canvas.addEventListener("pointermove", e => {
+    const r = canvas.getBoundingClientRect();
+    mouseX = (e.clientX - r.left) / r.width; mouseY = (e.clientY - r.top) / r.height; mouseT = S.t;
+  });
+  canvas.addEventListener("pointerdown", () => { if (S.mode !== "play") startGame(); else whipDrop(); });
+}
+
+// ---------- showcase states (real scene, staged numbers) ----------
+function stageShot(name) {
+  S.t = 3.2; S.dist = 40;
+  S.balloons = [
+    { x: -0.62, alt: 268, z: 0.34, col: "#ffb84d", got: false, bob: 1.2 },
+    { x: 0.02, alt: 322, z: 0.58, col: "#ff7a1a", got: false, bob: 3.1 },
+    { x: 0.58, alt: 296, z: 0.80, col: "#ffd166", got: false, bob: 5.0 },
+  ];
+  S.storms = [{ x: -1.05, alt: 330, z: 0.62 }, { x: 1.1, alt: 200, z: 0.9 }];
+  S.currents = [{ x: -0.5, alt: 150, z: 0.42 }];
+  const pods5 = POD_COLS.slice(0, 5).map(col => ({ col }));
+  if (name === "title") {
+    S.gates = [{ x: 0.85, alt: 380, z: 0.55, hit: false }, { x: -0.4, alt: 180, z: 0.9, hit: true }];
+    Object.assign(S, { mode: "title", px: 0.52, py: 0.12, bank: -0.3, spd: 128, alt: 261, hdg: 33,
+      chain: pods5.slice(0, 3), score: 0, combo: 4, delivered: 0, timeLeft: 90, whipCharge: 0.55, ringX: 0.3, ringZ: 0.6, pillars: [] });
+  } else if (name === "whip" || name === "flare") {
+    S.gates = [{ x: -0.55, alt: 260, z: 0.50, hit: false }, { x: -0.55, alt: 260, z: 0.88, hit: true }];
+    Object.assign(S, { mode: "whip", px: -0.08, py: -0.72, bank: 0.66, spd: 214, alt: 47, hdg: 41,
+      chain: [], score: 5447, combo: 6, delivered: 11, hooked: 16, timeLeft: 41, whipCharge: 0.09, ringX: 0.1, ringZ: 0.42, flash: 0.16 });
+    const rp = proj(S.ringX, 0, S.ringZ), by = seaY(S.ringZ) - 30, p = planePose();
+    S.flying = POD_COLS.slice(0, 5).map((col, i) => {
+      const k = 0.34 + i * 0.13;
+      const side = i < 3 ? -1 : 1, kk = i % 3;
+      const x0 = p.x + side * (86 + kk * 52), y0 = p.y + 24;
+      const x1 = rp.x + (i - 2) * 54, y1 = by + (i % 2) * 12;
+      return { col, k, x0, y0, x1, y1, x: lerp(x0, x1, k), y: lerp(y0, y1, k) - Math.sin(k * Math.PI) * 130 };
+    });
+    S.splashes = [{ x: rp.x - 108, y: by + 8, r: 34, a: 0.9 }, { x: rp.x + 108, y: by + 14, r: 22, a: 0.8 }];
+    S.pillars = [{ x: rp.x - 162, y: by + 4 }, { x: rp.x + 162, y: by + 6 }];
+  } else if (name === "log" || name === "approach") {
+    S.gates = [{ x: -0.62, alt: 240, z: 0.8, hit: true }];
+    Object.assign(S, { mode: "log", px: -0.42, py: -0.55, bank: 0.16, spd: 71, alt: 14, hdg: 36,
+      chain: [], score: 5120, combo: 1, bestCombo: 6, delivered: 17, hooked: 19, timeLeft: 0, whipCharge: 0.3, ringX: -0.3, ringZ: 0.55 });
+    const rp = proj(S.ringX, 0, S.ringZ), by = seaY(S.ringZ) - 30;
+    S.pillars = [-2, -1, 0, 1, 2].map(i => ({ x: rp.x + i * 54, y: by + (Math.abs(i) % 2) * 10 }));
+  } else if (name === "skim") {
+    S.gates = [{ x: 0.3, alt: 120, z: 0.52, hit: false }, { x: -0.52, alt: 150, z: 0.88, hit: true }];
+    Object.assign(S, { mode: "play", px: 0.14, py: -0.9, bank: 0.44, spd: 196, alt: 38, hdg: 44,
+      chain: pods5, score: 2318, combo: 6, delivered: 6, hooked: 11, timeLeft: 57, whipCharge: 0.96, ringX: 0.3, ringZ: 0.5, pillars: [] });
+    S.msg = "SKIM CHARGE FULL — DROP THE SALVO!"; S.msgT = 2;
+  } else { // play — the cover
+    S.gates = [{ x: 0.10, alt: 238, z: 0.50, hit: false }, { x: -0.52, alt: 150, z: 0.88, hit: true }];
+    Object.assign(S, { mode: "play", px: -0.20, py: -0.10, bank: -0.52, spd: 147, alt: 213, hdg: 36,
+      chain: pods5, score: 1847, combo: 6, delivered: 6, hooked: 11, timeLeft: 63, whipCharge: 0.73, ringX: 0.26, ringZ: 0.56, pillars: [] });
+    S.msg = ""; S.msgT = 0;
+  }
+  draw();
+}
+if (SHOT) {
+  stageShot(SHOT);
+} else if (typeof requestAnimationFrame === "function") {
+  let last = performance.now();
+  const frame = now => {
+    const dt = clamp((now - last) / 1000, 0, 0.05); last = now;
+    update(dt); draw(); requestAnimationFrame(frame);
+  };
+  requestAnimationFrame(frame);
+} else {
+  draw();
+}
