@@ -38,6 +38,7 @@ const S = {
   ringZ: 0.56, ringX: 0.22, ringAlt: 120, msg: "", msgT: 0,
   whipCharge: 0.72, shake: 0, flash: 0, burstT: 0, muted: false, logGrade: "", lastDropN: 0,
   balloons: [], storms: [], currents: [], islands: [], clouds: [], gulls: [], gates: [], gatesHit: 0,
+  gust: 0, gustT: 0, aurora: 0.7, spray: [], meteors: [],
 };
 function resetWorld() {
   seed = 7;
@@ -150,6 +151,22 @@ function drawSky() {
     top.forEach((p, i) => { const y = p[1] + b.h * 0.30; i ? ctx.lineTo(p[0], y) : ctx.moveTo(p[0], y); });
     ctx.strokeStyle = "rgba(160,255,225,0.30)"; ctx.lineWidth = 2; ctx.stroke();
   });
+  // shooting stars: brief white streaks with fading tails, spawned on a
+  // slow deterministic cadence so showcase frames stay reproducible
+  const meteorPhase = (S.t * 0.11) % 1;
+  if (meteorPhase < 0.16) {
+    const k = meteorPhase / 0.16;
+    const mx2 = 180 + ((Math.floor(S.t * 0.11) * 379) % 820) + k * 190;
+    const my2 = 36 + ((Math.floor(S.t * 0.11) * 211) % 120) + k * 74;
+    const fade = Math.sin(k * Math.PI);
+    for (let i = 0; i < 7; i++) {
+      const f = i / 7;
+      line(mx2 - f * 118, my2 - f * 46, mx2 - (f + 0.1) * 118, my2 - (f + 0.1) * 46,
+        "rgba(234,246,255," + (fade * (0.85 - f * 0.75)).toFixed(3) + ")", 2.6 - f * 1.7);
+    }
+    circ(mx2, my2, 3.2, "#ffffff", fade);
+    circ(mx2, my2, 7.5, "#b8ffe9", fade * 0.35);
+  }
   // distant snow peaks, blue-shadowed, aurora-lit crests
   ctx.fillStyle = "#16355f";
   ctx.beginPath(); ctx.moveTo(-60, HORIZON);
@@ -230,6 +247,18 @@ function drawIsland(isl) { // snow ridge / nunatak, maybe a lit research station
     const ax = p.x + wdt * 0.30, ay = baseY - hgt * 0.08;
     line(ax, ay, ax, ay - hgt * 0.52, "#cfe9ff", Math.max(1.4, wdt * 0.008));
     line(ax - wdt * 0.05, ay - hgt * 0.38, ax + wdt * 0.05, ay - hgt * 0.38, "#cfe9ff", Math.max(1, wdt * 0.005));
+    // windsock streaming in the katabatic flow, snapping with the gusts
+    const wx = p.x - wdt * 0.34, wy = baseY - hgt * 0.06;
+    line(wx, wy, wx, wy - hgt * 0.34, "#cfe9ff", Math.max(1.2, wdt * 0.007));
+    const sockLen = wdt * 0.16, sockDroop = hgt * (0.10 - clamp(Math.abs(S.gust), 0, 1) * 0.07);
+    const sockWave = Math.sin(S.t * 6 + isl.seed) * hgt * 0.02;
+    poly([[wx, wy - hgt * 0.34], [wx + sockLen, wy - hgt * 0.34 + sockDroop + sockWave],
+          [wx + sockLen * 0.96, wy - hgt * 0.34 + sockDroop + sockWave + hgt * 0.045],
+          [wx, wy - hgt * 0.34 + hgt * 0.07]], "#ff7a1a");
+    poly([[wx + sockLen * 0.34, wy - hgt * 0.34 + sockDroop * 0.34 + sockWave * 0.4],
+          [wx + sockLen * 0.62, wy - hgt * 0.34 + sockDroop * 0.62 + sockWave * 0.7],
+          [wx + sockLen * 0.60, wy - hgt * 0.34 + sockDroop * 0.62 + sockWave * 0.7 + hgt * 0.05],
+          [wx + sockLen * 0.34, wy - hgt * 0.34 + sockDroop * 0.34 + sockWave * 0.4 + hgt * 0.06]], "#ffffff");
     const blink = Math.sin(S.t * 3.2 + isl.seed) > 0;
     circ(ax, ay - hgt * 0.54, Math.max(2, wdt * 0.014), "#ff3b30", blink ? 0.35 : 0.08);
     circ(ax, ay - hgt * 0.54, Math.max(1.4, wdt * 0.009), "#ff3b30", blink ? 1 : 0.35);
@@ -327,6 +356,20 @@ function drawRingAndRunway() {
   }
   poly([[p.x - rx * 0.10, baseY - ry * 0.35], [p.x + rx * 0.10, baseY - ry * 0.35],
         [p.x + rx * 0.035, baseY - 210 * p.s * 2], [p.x - rx * 0.035, baseY - 210 * p.s * 2]], "rgba(255,150,60,0.13)");
+  // sequenced approach flashers: a rabbit of white strobes racing down the
+  // extended centreline toward the threshold, guiding the eye (and pilot) in
+  for (let i = 0; i < 6; i++) {
+    const f = i / 6;
+    const zz = farZ + (S.ringZ - farZ) * f;
+    const q = proj(S.ringX, 0, zz), qy = seaY(zz);
+    const chase = (S.t * 2.4 - i * 0.55) % 3.3;
+    const lit = chase > 0 && chase < 0.5 ? 1 - chase * 2 : 0;
+    const baseR = 2.2 + f * 4.6;
+    circ(q.x, qy + 6, baseR * (1.6 + lit * 1.5), "#ffffff", 0.10 + lit * 0.30);
+    circ(q.x, qy + 6, baseR, lit > 0.25 ? "#ffffff" : "#9fd4ee", 0.55 + lit * 0.45);
+    line(q.x - baseR * 2.4, qy + 6, q.x + baseR * 2.4, qy + 6,
+      "rgba(184,255,233," + (0.18 + lit * 0.5).toFixed(3) + ")", 1.6);
+  }
   // PAPI left of threshold
   for (let i = 0; i < 4; i++) {
     const px2 = p.x - rx * 0.78 + i * rx * 0.09, py2 = baseY + ry * 0.42;
@@ -418,6 +461,16 @@ function drawBalloons() {
     if (s < 5) return;
     ctx.beginPath(); ctx.ellipse(p.x, p.y - s * 1.2, s * 1.35, s * 1.8, 0, 0, Math.PI * 2);
     ctx.strokeStyle = "rgba(56,232,255," + (0.35 + Math.sin(S.t * 5 + b.bob) * 0.2) + ")"; ctx.lineWidth = 2.5; ctx.stroke();
+    // expanding telemetry pings so a sounder reads as a live instrument,
+    // not a stray balloon, even at thumbnail size
+    for (let i = 0; i < 2; i++) {
+      const ping = ((S.t * 0.55 + b.bob * 0.13 + i * 0.5) % 1);
+      ctx.beginPath();
+      ctx.ellipse(p.x, p.y - s * 0.1, s * (0.5 + ping * 1.5), s * (0.34 + ping * 1.0), 0, 0, Math.PI * 2);
+      ctx.strokeStyle = "rgba(61,255,200," + ((1 - ping) * 0.4).toFixed(3) + ")";
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    }
     drawSounder(p.x, p.y, s, b.col);
   });
 }
@@ -640,6 +693,24 @@ function drawPanel() {
   poly([[ax - 26, cy], [ax - 8, cy], [ax, cy + 7], [ax + 8, cy], [ax + 26, cy]], "rgba(0,0,0,0)", C.amber, 3.5);
   ctx.beginPath(); ctx.arc(ax, cy, 42, 0, Math.PI * 2); ctx.strokeStyle = "rgba(255,184,77,0.75)"; ctx.lineWidth = 2.5; ctx.stroke();
   text("ATTITUDE", ax, cy + 56, 11, C.hud, "center");
+  // aurora intensity arc: the sky itself is the charger, so its strength
+  // is an instrument — a bright arc means skim-charge comes faster
+  ctx.beginPath();
+  ctx.arc(ax, cy, 49, Math.PI * 0.8, Math.PI * 0.8 + clamp(S.aurora, 0, 1) * Math.PI * 1.4);
+  ctx.strokeStyle = "rgba(61,255,200,0.85)";
+  ctx.lineWidth = 3.4;
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(ax, cy, 49, Math.PI * 0.8, Math.PI * 2.2);
+  ctx.strokeStyle = "rgba(61,255,200,0.18)";
+  ctx.lineWidth = 3.4;
+  ctx.stroke();
+  // crosswind readout under the pod gauge: gusts push the airframe, and
+  // the pilot deserves to see the push coming before it arrives
+  const windKt = Math.round(S.gust * 26);
+  const windArrow = windKt > 2 ? ">>>" : windKt < -2 ? "<<<" : "·";
+  text("WIND " + windArrow + " " + Math.abs(windKt) + " KT", 176, cy - 58, 11,
+    Math.abs(windKt) > 14 ? C.amber : C.hud, "center");
   circ(176, cy, 44, "rgba(6,20,40,0.45)");
   gauge(176, cy, 38, S.chain.length / 6, "POD SYNC", S.chain.length + " / 6", C.orange);
   const bx = W - 356, bw = 330, by = H - 64;
@@ -730,7 +801,9 @@ function draw() {
   drawBalloons();
   drawForeground();
   ctx.restore();
-  drawPlaneShadow(); drawFlying(); drawPlane();
+  drawPlaneShadow();
+  S.spray.forEach(sp => circ(sp.x, sp.y, sp.r, "#eaf6ff", sp.a));
+  drawFlying(); drawPlane();
   ctx.restore();
   if (S.flash > 0) { ctx.fillStyle = "rgba(255,230,190," + S.flash * 0.35 + ")"; ctx.fillRect(0, 0, W, H); }
   if (S.spd > 165 && S.mode !== "log") for (let i = 0; i < 14; i++) {
@@ -770,7 +843,8 @@ function startGame() {
     timeLeft: 90, chain: [], flying: [], splashes: [], pillars: [], gatesHit: 0,
     spd: 132, alt: 213, hdg: 36, px: 0, py: 0, whipCharge: 0.5,
     sparks: [], bank: 0, throttle: 0.62, ringZ: 0.4, ringX: 0.2, ringAlt: 120,
-    shake: 0, flash: 0, burstT: 0, logGrade: "", lastDropN: 0, msg: "", msgT: 0 });
+    shake: 0, flash: 0, burstT: 0, logGrade: "", lastDropN: 0, msg: "", msgT: 0,
+    gust: 0, gustT: 3, spray: [] });
   mouseT = -9;
   resetWorld(); say("ARM THE PODS — BRUSH THE SOUNDERS!");
 }
@@ -813,7 +887,35 @@ function update(dt) {
   S.spd = lerp(S.spd, targetSpd, dt * 1.4);
   S.alt = clamp(lerp(S.alt, 213 + S.py * 230, dt * 1.8), 18, 520);
   S.dist += S.spd * dt * 0.09;
-  if (S.alt < 60 && !cruise) S.whipCharge = clamp(S.whipCharge + dt * 0.16, 0, 1);
+  // aurora breathes on a slow cycle; charge rate follows its intensity
+  S.aurora = clamp(0.68 + Math.sin(S.t * 0.23) * 0.24 + Math.sin(S.t * 0.071 + 2) * 0.14, 0.25, 1);
+  if (S.alt < 60 && !cruise) S.whipCharge = clamp(S.whipCharge + dt * 0.16 * (0.6 + S.aurora * 0.8), 0, 1);
+  // katabatic gusts arrive in pulses and shove the airframe sideways;
+  // banking into them is part of lining up the salvo
+  S.gustT -= dt;
+  if (S.gustT <= 0) {
+    S.gustT = rr(2.6, 5.2);
+    S.gust = rr(-1, 1) * rr(0.25, 0.95);
+    if (!cruise && Math.abs(S.gust) > 0.72) say(S.gust > 0 ? "GUST FROM THE LEFT — BANK INTO IT" : "GUST FROM THE RIGHT — BANK INTO IT");
+  }
+  S.gust = lerp(S.gust, 0, dt * 0.35);
+  if (!cruise) S.px = clamp(S.px + S.gust * dt * 0.13, -1, 1);
+  // ice-crystal spray kicked up by the skis at skim height
+  if (S.alt < 70 && S.mode === "play") {
+    const pp = planePose();
+    for (let i = 0; i < 3; i++) {
+      S.spray.push({
+        x: pp.x + (i % 2 ? 72 : -72) + rr(-8, 8), y: pp.y + 98,
+        vx: rr(-46, 46) + S.gust * 60, vy: rr(24, 88),
+        r: rr(1.6, 3.6), a: rr(0.5, 0.95),
+      });
+    }
+    if (S.spray.length > 220) S.spray.splice(0, S.spray.length - 220);
+  }
+  S.spray = S.spray.filter(sp => {
+    sp.x += sp.vx * dt; sp.y += sp.vy * dt; sp.vy += dt * 130; sp.a -= dt * 1.15;
+    return sp.a > 0;
+  });
   const flow = dt * (0.028 + S.spd / 5200);
   S.islands.forEach(i => { i.z += flow * 0.55; if (i.z > 0.98) { i.z = 0.10; i.x = rr(-1.5, 1.5); i.seed = Math.round(rr(1, 9999)); } });
   S.clouds.forEach(c => { c.z += flow * 1.25; if (c.z > 1.0) { c.z = 0.12; c.x = (rnd() > 0.5 ? 1 : -1) * rr(0.6, 1.25); } });
