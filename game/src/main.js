@@ -112,7 +112,7 @@ function grad(x0, y0, x1, y1, stops) {
 
 // ---------- scenery ----------
 function drawSky() {
-  ctx.fillStyle = grad(0, 0, 0, HORIZON + 30, [[0, "#03081c"], [0.45, "#081a42"], [0.78, "#0e2f63"], [1, "#144a73"]]);
+  ctx.fillStyle = grad(0, 0, 0, HORIZON + 30, [[0, "#02061a"], [0.45, "#061638"], [0.78, "#0a2653"], [1, "#0e3a63"]]);
   ctx.fillRect(0, 0, W, HORIZON + 30);
   const savedSeed = seed; seed = 991;
   for (let i = 0; i < 150; i++) {
@@ -125,8 +125,8 @@ function drawSky() {
   circ(mx, my, 31, "#f2f8ff"); circ(mx - 9, my - 5, 6, "#d4e4f2"); circ(mx + 10, my + 9, 4.5, "#d4e4f2"); circ(mx + 4, my - 14, 3.4, "#d4e4f2");
   // aurora curtains: three sine ribbons, vertical gradient, ray striations
   const bands = [
-    { y: 58, amp: 34, h: 150, cols: ["rgba(34,229,184,0)", "rgba(34,229,184,0.20)", "rgba(40,184,255,0.12)", "rgba(110,80,220,0.05)"], ph: 0 },
-    { y: 118, amp: 26, h: 118, cols: ["rgba(40,184,255,0)", "rgba(40,184,255,0.16)", "rgba(34,229,184,0.10)", "rgba(34,229,184,0.03)"], ph: 2.1 },
+    { y: 58, amp: 34, h: 150, cols: ["rgba(0,245,212,0)", "rgba(0,245,212,0.34)", "rgba(29,245,125,0.20)", "rgba(110,58,255,0.07)"], ph: 0 },
+    { y: 118, amp: 26, h: 118, cols: ["rgba(0,200,255,0)", "rgba(0,200,255,0.26)", "rgba(0,245,212,0.16)", "rgba(0,245,212,0.04)"], ph: 2.1 },
     { y: 26, amp: 20, h: 96, cols: ["rgba(110,80,220,0)", "rgba(110,80,220,0.13)", "rgba(90,120,255,0.08)", "rgba(90,120,255,0.02)"], ph: 4.0 },
   ];
   bands.forEach(b => {
@@ -137,19 +137,35 @@ function drawSky() {
               + Math.sin(i / 40 * 11.0 + b.ph * 2) * b.amp * 0.32;
       top.push([x, y]); bot.push([x, y + b.h * (0.75 + 0.25 * Math.sin(i / 40 * 7 + b.ph))]);
     }
-    ctx.beginPath();
-    top.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1]));
-    bot.reverse().forEach(p => ctx.lineTo(p[0], p[1]));
-    ctx.closePath();
-    ctx.fillStyle = grad(0, b.y - b.amp, 0, b.y + b.h, [[0, b.cols[0]], [0.28, b.cols[1]], [0.68, b.cols[2]], [1, b.cols[3]]]);
-    ctx.fill();
-    for (let i = 2; i < 40; i += 4) {
-      const p = top[i], q = bot[40 - i];
-      line(p[0], p[1] + b.h * 0.30, q[0], q[1], "rgba(190,255,235,0.10)", 3);
+    // five stacked washes, brightest at the lower edge: real curtains
+    // glow from their bottom rim and feather upward into violet
+    const wash = ["#6e3aff", "#1d7dff", "#00c8ff", "#00f5d4", "#1df57d"];
+    for (let k = 0; k < 5; k++) {
+      const f0 = k / 5, f1 = (k + 1.6) / 5;
+      ctx.beginPath();
+      top.forEach((pt, i) => {
+        const y = pt[1] + (bot[40 - i][1] - pt[1]) * f0;
+        i ? ctx.lineTo(pt[0], y) : ctx.moveTo(pt[0], y);
+      });
+      for (let i = 40; i >= 0; i--) {
+        const pt = top[i];
+        ctx.lineTo(pt[0], pt[1] + (bot[40 - i][1] - pt[1]) * f1);
+      }
+      ctx.closePath();
+      ctx.globalAlpha = 0.05 + k * 0.045 + S.aurora * 0.03;
+      ctx.fillStyle = wash[k]; ctx.fill(); ctx.globalAlpha = 1;
+    }
+    // soft ray glow: a few wide, very faint vertical washes instead of
+    // hard striations, so the curtain reads as light, not a glass roof
+    for (let i = 4; i < 40; i += 8) {
+      const p = top[i];
+      poly([[p[0] - 16, p[1] + b.h * 0.34], [p[0] + 16, p[1] + b.h * 0.34],
+            [p[0] + 30, p[1] + b.h * 0.96], [p[0] - 30, p[1] + b.h * 0.96]],
+        "rgba(160,255,225,0.05)");
     }
     ctx.beginPath();
     top.forEach((p, i) => { const y = p[1] + b.h * 0.30; i ? ctx.lineTo(p[0], y) : ctx.moveTo(p[0], y); });
-    ctx.strokeStyle = "rgba(160,255,225,0.30)"; ctx.lineWidth = 2; ctx.stroke();
+    ctx.strokeStyle = "rgba(190,255,235,0.55)"; ctx.lineWidth = 3; ctx.stroke();
   });
   // shooting stars: brief white streaks with fading tails, spawned on a
   // slow deterministic cadence so showcase frames stay reproducible
@@ -168,19 +184,19 @@ function drawSky() {
     circ(mx2, my2, 7.5, "#b8ffe9", fade * 0.35);
   }
   // distant snow peaks, blue-shadowed, aurora-lit crests
-  ctx.fillStyle = "#16355f";
+  ctx.fillStyle = "#0d203a";
   ctx.beginPath(); ctx.moveTo(-60, HORIZON);
   const peaks = [52, 104, 64, 128, 80, 44, 108, 70, 120, 56, 92, 48];
   peaks.forEach((p, i) => { ctx.lineTo(i * (W / 11) + 20 - S.px * 30, HORIZON - p); ctx.lineTo((i + 1) * (W / 11) - S.px * 30, HORIZON - p * 0.34); });
   ctx.lineTo(W + 60, HORIZON); ctx.closePath(); ctx.fill();
   peaks.forEach((p, i) => {
     const x = i * (W / 11) + 20 - S.px * 30;
-    poly([[x, HORIZON - p], [x + 22, HORIZON - p + 20], [x + 4, HORIZON - p + 26], [x - 16, HORIZON - p + 18]], "#cfe9ff");
+    poly([[x, HORIZON - p], [x + 22, HORIZON - p + 20], [x + 4, HORIZON - p + 26], [x - 16, HORIZON - p + 18]], "#6fb8f0");
     line(x - 24, HORIZON - p + 26, x, HORIZON - p, "rgba(61,255,200,0.65)", 2.4);
   });
 }
 function drawSea() { // the ice cap
-  ctx.fillStyle = grad(0, HORIZON, 0, PANEL_Y + 40, [[0, "#2a4f7d"], [0.10, "#3d6ea3"], [0.45, "#2c5685"], [1, "#16324f"]]);
+  ctx.fillStyle = grad(0, HORIZON, 0, PANEL_Y + 40, [[0, "#1b3a5f"], [0.10, "#27507c"], [0.45, "#1d4066"], [1, "#0e2236"]]);
   ctx.fillRect(0, HORIZON, W, PANEL_Y - HORIZON + 40);
   const gx = 700 - S.px * 70;
   for (let i = 0; i < 42; i++) { // aurora reflection shimmer
@@ -347,7 +363,7 @@ function drawRingAndRunway() {
   // groomed strip running away to the horizon
   const farZ = Math.max(0.05, S.ringZ - 0.44), far = proj(S.ringX, 0, farZ), farY = seaY(farZ);
   poly([[p.x - rx * 0.50, baseY + ry * 0.55], [p.x + rx * 0.50, baseY + ry * 0.55],
-        [far.x + 26, farY], [far.x - 26, farY]], "#274b73");
+        [far.x + 26, farY], [far.x - 26, farY]], "#101f33");
   poly([[p.x - rx * 0.50, baseY + ry * 0.55], [p.x - rx * 0.42, baseY + ry * 0.55],
         [far.x - 20, farY], [far.x - 26, farY]], "#eaf6ff");
   poly([[p.x + rx * 0.42, baseY + ry * 0.55], [p.x + rx * 0.50, baseY + ry * 0.55],
@@ -419,8 +435,9 @@ function drawRingAndRunway() {
   }
   // lit beacon pillars already planted by earlier salvos
   S.pillars.forEach(pl => {
-    poly([[pl.x - 6, pl.y], [pl.x + 6, pl.y], [pl.x + 19, pl.y - 262], [pl.x - 19, pl.y - 262]], "rgba(255,170,70,0.30)");
-    poly([[pl.x - 2.5, pl.y], [pl.x + 2.5, pl.y], [pl.x + 5, pl.y - 262], [pl.x - 5, pl.y - 262]], "rgba(255,245,210,0.65)");
+    ell(pl.x, pl.y + 4, 58, 13, "#ff7b00", 0.30); ell(pl.x, pl.y + 4, 34, 8, "#ffb84d", 0.45);
+    poly([[pl.x - 9, pl.y], [pl.x + 9, pl.y], [pl.x + 24, pl.y - 262], [pl.x - 24, pl.y - 262]], "rgba(255,150,40,0.38)");
+    poly([[pl.x - 4, pl.y], [pl.x + 4, pl.y], [pl.x + 7, pl.y - 262], [pl.x - 7, pl.y - 262]], "rgba(255,250,230,0.92)");
     circ(pl.x, pl.y - 6, 13, "#ffb84d", 0.35); circ(pl.x, pl.y - 6, 6, "#ffe9a8");
     ell(pl.x, pl.y + 3, 30, 7, "#ffffff", 0.5);
   });
@@ -456,9 +473,9 @@ function drawGate(g) { // ion gate: electric-cyan hoop
 }
 function drawForeground() {
   // near snow ridges + pines cropped by the frame corners: parallax depth
-  poly([[-30, PANEL_Y + 6], [-30, 646], [64, 602], [156, 630], [222, 672], [240, PANEL_Y + 6]], "#4d7fae");
+  poly([[-30, PANEL_Y + 6], [-30, 646], [64, 602], [156, 630], [222, 672], [240, PANEL_Y + 6]], "#2c5378");
   poly([[-30, 664], [64, 618], [156, 644], [212, 682], [220, PANEL_Y + 6], [-30, PANEL_Y + 6]], "#6fa3cf");
-  poly([[W + 30, PANEL_Y + 6], [W + 30, 658], [W - 72, 616], [W - 170, 648], [W - 210, PANEL_Y + 6]], "#4d7fae");
+  poly([[W + 30, PANEL_Y + 6], [W + 30, 658], [W - 72, 616], [W - 170, 648], [W - 210, PANEL_Y + 6]], "#2c5378");
   poly([[W + 30, 680], [W - 72, 634], [W - 154, 660], [W - 190, PANEL_Y + 6], [W + 30, PANEL_Y + 6]], "#6fa3cf");
   const savedSeed = seed; seed = 4242;
   for (let i = 0; i < 24; i++) {
@@ -606,8 +623,8 @@ function drawPlane() {
   line(-234, -53, -54, -31, "#3dffc8", 4); line(54, -31, 234, -53, "#3dffc8", 4);
   line(-52, -32, 52, -32, "#b8ffe9", 3);
   line(-228, -32, -60, -16, "#8fb0cc", 2.5); line(228, -32, 60, -16, "#8fb0cc", 2.5);
-  circ(-234, -42, 6, "#ff3b30"); circ(-234, -42, 11, "#ff3b30", 0.25);
-  circ(234, -42, 6, "#30d158"); circ(234, -42, 11, "#30d158", 0.25);
+  circ(-234, -42, 12, "#ff2a55", 0.35); circ(-234, -42, 7, "#ff2a55");
+  circ(234, -42, 12, "#00ff88", 0.35); circ(234, -42, 7, "#00ff88");
   // beacon pods under the wing: six racks, lit orange when armed/synced
   for (let i = 0; i < 6; i++) {
     const side = i < 3 ? -1 : 1, k = i % 3;
@@ -639,11 +656,11 @@ function drawPlane() {
   poly([[-47, 29], [45, 29], [44, 35], [-44, 35]], "#123a7d");
   text("RIME-04", 0, 50, 14, "#123a7d", "center");
   // canopy with lit instruments glowing through the glass
-  ell(0, -52, 25, 27, "#0d2c46");
-  ell(0, -56, 19, 21, "#1b5f8a");
+  ell(0, -52, 29, 31, "#0d2c46");
+  ell(0, -56, 23, 25, "#1b5f8a");
   circ(0, -50, 9, "#22344a"); ell(0, -59, 10, 6.5, "#ff7a1a"); // helmet back + orange parka hood
   [[-11, -36, "#ffb84d"], [0, -33, "#3dffc8"], [11, -36, "#ffb84d"], [-6, -29, "#7cf7ff"], [6, -29, "#ffd166"]]
-    .forEach(d => { circ(d[0], d[1], 4.6, d[2], 0.35); circ(d[0], d[1], 2.2, d[2]); });
+    .forEach(d => { circ(d[0] * 1.35, d[1], 7, d[2], 0.4); circ(d[0] * 1.35, d[1], 3.4, d[2]); });
   poly([[-17, -74], [-6, -77], [-13, -44], [-20, -47]], "rgba(255,255,255,0.55)");
   line(0, -78, 0, -28, "#0d2c46", 3);
   // nose engine + prop disc (round, rim-lit, offset shadow so it reads as a prop)
@@ -684,8 +701,8 @@ function tape(x, y, w, h, val, unit, label, step, fmt) {
     text(fmt(v), x + w - 20, yy, 13, C.hud, "right", "bold", 0.85);
   }
   poly([[x + w - 2, cy - 11], [x + w + 12, cy], [x + w - 2, cy + 11]], C.amber);
-  rrect(x + 4, cy - 17, w - 26, 34, 5, "rgba(255,150,60,0.16)", C.amber, 1.5);
-  text(fmt(Math.round(val)), x + (w - 22) / 2, cy - 1, 21, "#ffffff", "center");
+  rrect(x + 3, cy - 17, w - 14, 34, 5, "rgba(255,150,60,0.16)", C.amber, 1.5);
+  text(fmt(Math.round(val)), x + (w - 8) / 2, cy - 1, 21, "#ffffff", "center");
   text(label + " " + unit, x + w / 2, y - 13, 13, C.hud, "center");
 }
 function drawHUD() {
@@ -701,8 +718,8 @@ function drawHUD() {
   poly([[W / 2 - 9, hy + 40], [W / 2 + 9, hy + 40], [W / 2, hy + 52]], C.amber);
   rrect(W / 2 - 52, hy + 56, 104, 30, 6, "rgba(6,18,38,0.86)", C.amber, 2);
   text("HDG " + String(Math.round(S.hdg) % 360).padStart(3, "0") + "°", W / 2, hy + 72, 16, "#ffffff", "center");
-  if (S.mode !== "title") tape(20, 168, 76, 252, S.spd, "KT", "SPD", 20, v => String(v));
-  if (S.mode !== "log") tape(W - 96, 168, 76, 252, S.alt, "FT", "ALT", 100, v => String(v));
+  tape(18, 178, 64, 232, S.spd, "KT", "SPD", 20, v => String(v));
+  if (S.mode !== "log") tape(W - 82, 178, 64, 232, S.alt, "FT", "ALT", 100, v => String(v));
   rrect(14, 14, 196, 66, 10, "rgba(6,20,40,0.42)");
   text(String(S.score).padStart(6, "0"), 26, 40, 29, "#ffffff", "left");
   text("SYNC ×" + S.combo + " · " + S.delivered + " LIT", 27, 68, 13.5, C.mint, "left");
@@ -761,7 +778,7 @@ function drawPanel() {
   // the pilot deserves to see the push coming before it arrives
   const windKt = Math.round(S.gust * 26);
   const windArrow = windKt > 2 ? ">>>" : windKt < -2 ? "<<<" : "·";
-  text("WIND " + windArrow + " " + Math.abs(windKt) + " KT", 176, cy - 58, 11,
+  if (Math.abs(windKt) > 2) text("WIND " + windArrow + " " + Math.abs(windKt) + " KT", 176, cy - 58, 11,
     Math.abs(windKt) > 14 ? C.amber : C.hud, "center");
   circ(176, cy, 44, "rgba(6,20,40,0.45)");
   gauge(176, cy, 38, S.chain.length / 6, "POD SYNC", S.chain.length + " / 6", C.orange);
@@ -772,40 +789,45 @@ function drawPanel() {
   rrect(bx, by - 10, bw, 20, 7, "rgba(6,20,40,0.55)", "rgba(184,255,233,0.4)", 1.5);
   const wf = clamp(S.whipCharge, 0, 1);
   if (wf > 0.02) rrect(bx + 3, by - 7, (bw - 6) * wf, 14, 5, grad(bx, 0, bx + bw, 0, [[0, "#38e8ff"], [0.6, "#3dffc8"], [1, "#ffb84d"]]));
-  text("skim the ice <60 FT to charge", bx, by + 26, 12, C.hudDim, "left");
 }
 
 // ---------- overlays ----------
 function drawTitle() {
-  rrect(56, 122, 612, 408, 18, "rgba(6,20,40,0.80)", C.mint, 2.5);
-  text("AURORA", 92, 196, 74, "#ffffff", "left");
-  text("RELAY", 92, 262, 74, C.mint, "left");
-  text("Light the ice runway before the storm closes in.", 94, 308, 19, C.hud, "left", "normal");
+  // narrow card, no live HUD behind it: the polar night sells the game,
+  // the card only names it and states the one-line contract
+  rrect(56, 124, 440, 462, 18, "rgba(5,13,28,0.82)", "#00f0ff", 1.5);
+  text("AURORA", 92, 198, 66, "#ffffff", "left");
+  text("RELAY", 92, 264, 66, "#00f5d4", "left");
+  text("Arm pods. Thread ion gates. Light RWY 36.", 94, 318, 17.5, "#c8ecff", "left", "normal");
   const lines = [
-    "•  Brush weather sounders to arm your beacon pods.",
-    "•  Thread ion gates: SYNC ×1…×6, greed pays.",
-    "•  Skim the ice to charge, ride the katabatic wind.",
-    "•  SPACE ignition-drops the salvo onto RWY 36.",
-    "•  Blizzard walls knock pods loose. 90 seconds.",
+    "Brush weather sounders to arm beacon pods.",
+    "Skim the ice to charge. Dodge blizzards.",
+    "SPACE ignition-drops the salvo. 90 seconds.",
   ];
-  lines.forEach((l, i) => text(l, 94, 330 + i * 26, 16.5, C.cream, "left", "normal"));
-  // miniature route map along the card's foot: station, two ion gates,
-  // the ice runway — the whole contract in one glance
-  const mapY = 456;
-  line(110, mapY, 600, mapY, "rgba(184,255,233,0.35)", 2);
-  [[110, "STATION"], [280, "ION GATE"], [440, "SOUNDERS"], [600, "RWY 36"]].forEach((stop, i) => {
-    circ(stop[0], mapY, i === 3 ? 8 : 6, i === 3 ? C.orange : C.mint, 0.35);
-    circ(stop[0], mapY, i === 3 ? 4.6 : 3.4, i === 3 ? "#ffe9a8" : "#b8ffe9");
-    text(stop[1], stop[0], mapY - 16, 10.5, C.hud, "center");
-    if (i < 3) {
-      const midX = (stop[0] + [280, 440, 600][i]) / 2;
+  lines.forEach((l, i) => text(l, 94, 352 + i * 27, 15.5, C.cream, "left", "normal"));
+  const mapY = 472;
+  line(110, mapY, 442, mapY, "rgba(184,255,233,0.35)", 2);
+  [[110, "SOUNDERS"], [276, "ION GATE"], [442, "RWY 36"]].forEach((stop, i) => {
+    circ(stop[0], mapY, i === 2 ? 9 : 7, i === 2 ? C.orange : C.mint, 0.35);
+    circ(stop[0], mapY, i === 2 ? 5 : 3.8, i === 2 ? "#ffe9a8" : "#b8ffe9");
+    text(stop[1], stop[0], mapY - 18, 11, C.hud, "center");
+    if (i < 2) {
+      const midX = (stop[0] + [276, 442][i]) / 2;
       poly([[midX - 5, mapY - 5], [midX + 6, mapY], [midX - 5, mapY + 5]], "rgba(255,184,77,0.9)");
     }
   });
-  rrect(94, 472, 320, 46, 10, C.orange);
-  text("PRESS ENTER / CLICK TO FLY", 254, 496, 17, "#ffffff", "center");
+  rrect(94, 502, 300, 56, 10, "#ff6b1a");
+  line(94, 504, 394, 504, "#ffd166", 2.5);
+  text("CLICK / ENTER TO FLY", 244, 531, 18, "#ffffff", "center");
 }
 function drawWhipBurst() {
+  // the runway actually lights: layered warm glow over the strip, then a
+  // dark band so the banner never fights pillars or snow peaks
+  const rp0 = proj(S.ringX, 0, S.ringZ), gy = seaY(S.ringZ) - 24;
+  ell(rp0.x, gy, 300, 86, "#ff7b00", 0.20);
+  ell(rp0.x, gy, 205, 58, "#ffb84d", 0.28);
+  ell(rp0.x, gy, 120, 34, "#fff5b8", 0.38);
+  ctx.fillStyle = "rgba(4,10,22,0.72)"; ctx.fillRect(0, 92, W, 142);
   ctx.save(); ctx.translate(W / 2, 150); ctx.rotate(-0.045);
   for (let i = 0; i < 12; i++) {
     const a = i / 12 * Math.PI * 2;
@@ -815,7 +837,7 @@ function drawWhipBurst() {
   text("IGNITION DROP!", 0, 0, 60, C.amber, "center");
   text("IGNITION DROP!", -2, -2, 60, "#ffffff", "center");
   ctx.restore();
-  text((S.lastDropN || 5) + " pods × SYNC ×" + S.combo + "  →  +" + ((S.lastDropN || 5) * 120 * S.combo) + "  ·  runway lit!", W / 2, 206, 24, "#ffffff", "center");
+  text((S.lastDropN || 5) + " PODS × SYNC ×" + S.combo + "  →  +" + ((S.lastDropN || 5) * 120 * S.combo) + "  ·  RUNWAY LIT", W / 2, 212, 23, "#ffe066", "center");
   const rp = proj(S.ringX, 0, S.ringZ), by = seaY(S.ringZ) - 30;
   [[150, 42, 0.85, 4], [205, 56, 0.45, 2.5]].forEach(r => {
     ctx.beginPath(); ctx.ellipse(rp.x, by, r[0], r[1], 0, 0, Math.PI * 2);
@@ -884,7 +906,7 @@ function draw() {
     const xx = side < 0 ? 8 + (i * 53) % 90 : W - 8 - (i * 61) % 90;
     line(xx, yy, xx + side * -(34 + S.spd * 0.22), yy + 7, "rgba(255,255,255,0.5)", 2.6);
   }
-  drawHUD(); drawPanel();
+  if (S.mode !== "title") { drawHUD(); drawPanel(); }
   if (S.help) drawHelp();
   if (S.paused && S.mode === "play") {
     rrect(W / 2 - 150, 300, 300, 64, 12, "rgba(6,20,40,0.82)", C.amber, 2);
@@ -1117,12 +1139,13 @@ function stageShot(name) {
   const pods5 = POD_COLS.slice(0, 5).map(col => ({ col }));
   if (name === "title") {
     S.gates = [{ x: 0.85, alt: 380, z: 0.55, hit: false }, { x: -0.4, alt: 180, z: 0.9, hit: true }];
-    Object.assign(S, { mode: "title", px: 0.52, py: 0.12, bank: -0.3, spd: 128, alt: 261, hdg: 33,
-      chain: pods5.slice(0, 3), score: 0, combo: 4, delivered: 0, timeLeft: 90, whipCharge: 0.55, ringX: 0.3, ringZ: 0.6, pillars: [] });
+    Object.assign(S, { mode: "title", px: 0.66, py: -0.08, bank: -0.34, spd: 128, alt: 261, hdg: 33,
+      chain: pods5.slice(0, 3), score: 0, combo: 4, delivered: 0, timeLeft: 90, whipCharge: 0.55, ringX: 0.34, ringZ: 0.58, pillars: [] });
   } else if (name === "whip" || name === "flare") {
     S.gates = [{ x: -0.55, alt: 260, z: 0.50, hit: false }, { x: -0.55, alt: 260, z: 0.88, hit: true }];
     Object.assign(S, { mode: "whip", px: -0.08, py: -0.72, bank: 0.66, spd: 214, alt: 47, hdg: 41,
-      chain: [], score: 5447, combo: 6, delivered: 11, hooked: 16, timeLeft: 41, whipCharge: 0.09, ringX: 0.1, ringZ: 0.42, flash: 0.05 });
+      chain: [], score: 5447, combo: 6, delivered: 11, hooked: 16, timeLeft: 41, whipCharge: 0.88, ringX: 0.16, ringZ: 0.44, flash: 0.05 });
+    S.balloons = S.balloons.slice(0, 2);
     const rp = proj(S.ringX, 0, S.ringZ), by = seaY(S.ringZ) - 30, p = planePose();
     S.flying = POD_COLS.slice(0, 5).map((col, i) => {
       const k = 0.34 + i * 0.13;
@@ -1145,9 +1168,9 @@ function stageShot(name) {
       chain: pods5, score: 2318, combo: 6, delivered: 6, hooked: 11, timeLeft: 57, whipCharge: 0.96, ringX: 0.3, ringZ: 0.5, pillars: [] });
     S.msg = "SKIM CHARGE FULL — DROP THE SALVO!"; S.msgT = 2;
   } else { // play — the cover
-    S.gates = [{ x: -0.02, alt: 215, z: 0.52, hit: false }, { x: -0.52, alt: 150, z: 0.88, hit: true }];
-    Object.assign(S, { mode: "play", px: -0.28, py: -0.10, bank: -0.52, spd: 147, alt: 213, hdg: 36,
-      chain: pods5, score: 1847, combo: 6, delivered: 6, hooked: 11, timeLeft: 63, whipCharge: 0.73, ringX: 0.34, ringZ: 0.46, pillars: [] });
+    S.gates = [{ x: 0.04, alt: 302, z: 0.50, hit: false }, { x: -0.52, alt: 150, z: 0.88, hit: true }];
+    Object.assign(S, { mode: "play", px: -0.38, py: -0.06, bank: -0.5, spd: 147, alt: 213, hdg: 36,
+      chain: pods5, score: 1847, combo: 6, delivered: 6, hooked: 11, timeLeft: 63, whipCharge: 0.73, ringX: 0.44, ringZ: 0.48, pillars: [] });
     S.msg = ""; S.msgT = 0;
   }
   draw();
