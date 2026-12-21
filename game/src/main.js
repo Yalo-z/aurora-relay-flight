@@ -71,11 +71,16 @@ function seaY(z) { return HORIZON + Math.pow(z, 1.7) * (PANEL_Y - HORIZON + 60);
 
 // ---------- tiny drawing helpers ----------
 function poly(pts, fill, stroke, lw) {
+  // a numeric third argument is a fill alpha (layered light washes)
+  const alpha = typeof stroke === "number" ? stroke : undefined;
   ctx.beginPath();
   pts.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1]));
   ctx.closePath();
-  if (fill) { ctx.fillStyle = fill; ctx.fill(); }
-  if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = lw || 2; ctx.stroke(); }
+  if (fill) {
+    if (alpha !== undefined) ctx.globalAlpha = alpha;
+    ctx.fillStyle = fill; ctx.fill(); ctx.globalAlpha = 1;
+  }
+  if (stroke && alpha === undefined) { ctx.strokeStyle = stroke; ctx.lineWidth = lw || 2; ctx.stroke(); }
 }
 function ell(x, y, rx, ry, fill, alpha) {
   ctx.beginPath(); ctx.ellipse(x, y, Math.max(rx, 0.1), Math.max(ry, 0.1), 0, 0, Math.PI * 2);
@@ -191,8 +196,8 @@ function drawSky() {
   ctx.lineTo(W + 60, HORIZON); ctx.closePath(); ctx.fill();
   peaks.forEach((p, i) => {
     const x = i * (W / 11) + 20 - S.px * 30;
-    poly([[x, HORIZON - p], [x + 22, HORIZON - p + 20], [x + 4, HORIZON - p + 26], [x - 16, HORIZON - p + 18]], "#6fb8f0");
-    line(x - 24, HORIZON - p + 26, x, HORIZON - p, "rgba(61,255,200,0.65)", 2.4);
+    poly([[x, HORIZON - p], [x + 15, HORIZON - p + 14], [x + 3, HORIZON - p + 18], [x - 11, HORIZON - p + 12]], "#3a6a96");
+    line(x - 17, HORIZON - p + 18, x, HORIZON - p, "rgba(61,255,200,0.4)", 1.8);
   });
 }
 function drawSea() { // the ice cap
@@ -381,19 +386,15 @@ function drawRingAndRunway() {
     ctx.fillRect(p.x + i * rx * 0.19 - rx * 0.045, baseY + ry * 0.34, rx * 0.09, ry * 0.26);
   }
   text("36", p.x, baseY + ry * 0.40, Math.max(14, rx * 0.16), "#ffffff", "center");
-  // drop-zone rings on the strip
-  for (let i = 3; i > 0; i--) {
-    ctx.beginPath(); ctx.ellipse(p.x, baseY - ry * 0.35, rx * 0.52 * pulse * (1 + i * 0.15), ry * 0.52 * pulse * (1 + i * 0.15), 0, 0, Math.PI * 2);
-    ctx.strokeStyle = "rgba(255,150,60," + (0.14 + (3 - i) * 0.10) + ")"; ctx.lineWidth = 7; ctx.stroke();
-  }
-  ctx.beginPath(); ctx.ellipse(p.x, baseY - ry * 0.35, rx * 0.52 * pulse, ry * 0.52 * pulse, 0, 0, Math.PI * 2);
-  ctx.strokeStyle = C.orange; ctx.lineWidth = 6; ctx.stroke();
-  ctx.beginPath(); ctx.ellipse(p.x, baseY - ry * 0.35, rx * 0.33, ry * 0.33, 0, 0, Math.PI * 2);
-  ctx.strokeStyle = "#fff3c4"; ctx.lineWidth = 3; ctx.stroke();
+  // drop-zone marking: one clean ring on the strip, no target盘 clutter
+  ctx.beginPath(); ctx.ellipse(p.x, baseY - ry * 0.35, rx * 0.46 * pulse, ry * 0.46 * pulse, 0, 0, Math.PI * 2);
+  ctx.strokeStyle = "rgba(255,150,60,0.35)"; ctx.lineWidth = 10; ctx.stroke();
+  ctx.beginPath(); ctx.ellipse(p.x, baseY - ry * 0.35, rx * 0.46 * pulse, ry * 0.46 * pulse, 0, 0, Math.PI * 2);
+  ctx.strokeStyle = C.orange; ctx.lineWidth = 4.5; ctx.stroke();
   for (let i = 0; i < 10; i++) {
     const a = i / 10 * Math.PI * 2 + S.t * 0.6;
-    circ(p.x + Math.cos(a) * rx * 0.52 * pulse, baseY - ry * 0.35 + Math.sin(a) * ry * 0.52 * pulse, 6.5, i % 2 ? "#38e8ff" : "#fff3c4", 0.3);
-    circ(p.x + Math.cos(a) * rx * 0.52 * pulse, baseY - ry * 0.35 + Math.sin(a) * ry * 0.52 * pulse, 4.2, i % 2 ? "#38e8ff" : "#fff3c4");
+    circ(p.x + Math.cos(a) * rx * 0.46 * pulse, baseY - ry * 0.35 + Math.sin(a) * ry * 0.46 * pulse, 6.5, i % 2 ? "#38e8ff" : "#fff3c4", 0.3);
+    circ(p.x + Math.cos(a) * rx * 0.46 * pulse, baseY - ry * 0.35 + Math.sin(a) * ry * 0.46 * pulse, 4.2, i % 2 ? "#38e8ff" : "#fff3c4");
   }
   poly([[p.x - rx * 0.10, baseY - ry * 0.35], [p.x + rx * 0.10, baseY - ry * 0.35],
         [p.x + rx * 0.035, baseY - 210 * p.s * 2], [p.x - rx * 0.035, baseY - 210 * p.s * 2]], "rgba(255,150,60,0.13)");
@@ -407,11 +408,12 @@ function drawRingAndRunway() {
     ctx.fillStyle = "rgba(255,255,255,0.92)";
     ctx.fillRect(q.x - halfW * 0.52, qy, halfW * 0.30, 3 + (1 - f) * 5);
     ctx.fillRect(q.x + halfW * 0.22, qy, halfW * 0.30, 3 + (1 - f) * 5);
-    const boardX = q.x + halfW + 16 + (1 - f) * 10;
-    const boardW = 15 + (1 - f) * 13, boardH = 11 + (1 - f) * 9;
-    rrect(boardX, qy - boardH * 0.4, boardW, boardH, 2, "#0a1830", "#ffb84d", 1.4);
-    text(String(3 - i), boardX + boardW / 2, qy + boardH * 0.12, boardH * 0.78, "#ffb84d", "center");
-    line(boardX + boardW / 2, qy + boardH * 0.6, boardX + boardW / 2, qy + boardH * 1.05, "#33424f", 2);
+    // paired beacon lamps flanking the strip instead of numbered boards
+    [-1, 1].forEach(side => {
+      const lx = q.x + side * (halfW + 13 + (1 - f) * 8);
+      circ(lx, qy, 7 + (1 - f) * 6, "#ffb84d", 0.22);
+      circ(lx, qy, 3 + (1 - f) * 2.6, "#ffe9a8");
+    });
   }
   // sequenced approach flashers: a rabbit of white strobes racing down the
   // extended centreline toward the threshold, guiding the eye (and pilot) in
@@ -433,13 +435,33 @@ function drawRingAndRunway() {
     circ(px2, py2, 7, i < 2 ? "#ffffff" : "#ff3b30", 0.22);
     circ(px2, py2, 3.8, i < 2 ? "#ffffff" : "#ff3b30");
   }
-  // lit beacon pillars already planted by earlier salvos
-  S.pillars.forEach(pl => {
-    ell(pl.x, pl.y + 4, 58, 13, "#ff7b00", 0.30); ell(pl.x, pl.y + 4, 34, 8, "#ffb84d", 0.45);
-    poly([[pl.x - 9, pl.y], [pl.x + 9, pl.y], [pl.x + 24, pl.y - 262], [pl.x - 24, pl.y - 262]], "rgba(255,150,40,0.38)");
-    poly([[pl.x - 4, pl.y], [pl.x + 4, pl.y], [pl.x + 7, pl.y - 262], [pl.x - 7, pl.y - 262]], "rgba(255,250,230,0.92)");
-    circ(pl.x, pl.y - 6, 13, "#ffb84d", 0.35); circ(pl.x, pl.y - 6, 6, "#ffe9a8");
-    ell(pl.x, pl.y + 3, 30, 7, "#ffffff", 0.5);
+  // lit beacon pillars: layered-alpha light, never a solid plank. Each
+  // pillar is six stacked washes (bright base, feathered top with no hard
+  // cut) in three nested widths around a near-white core, anchored by a
+  // ground light-pool, a star glint and rising motes.
+  S.pillars.forEach((pl, pi) => {
+    const HGT = 248;
+    [[64, "#ff8820", 0.10], [46, "#ff9e3d", 0.16], [30, "#ffd166", 0.30], [17, "#fffdf5", 0.55]]
+      .forEach(pool => ell(pl.x, pl.y + 4, pool[0], pool[0] * 0.20, pool[1], pool[2]));
+    const layers = [0.20, 0.35, 0.52, 0.70, 0.88, 1.08];
+    layers.forEach((f, li) => {
+      const top = pl.y - HGT * f;
+      poly([[pl.x - 13, pl.y], [pl.x + 13, pl.y], [pl.x + 22, top], [pl.x - 22, top]],
+        "#ff9f38", 0.045);
+      poly([[pl.x - 7, pl.y], [pl.x + 7, pl.y], [pl.x + 11, top], [pl.x - 11, top]],
+        "#ffe18c", 0.07);
+      if (li < 4) poly([[pl.x - 2.2, pl.y], [pl.x + 2.2, pl.y], [pl.x + 3.6, top], [pl.x - 3.6, top]],
+        "#fffdf5", 0.20);
+    });
+    for (let i = 0; i < 8; i++) {
+      const rise = ((S.t * 0.14 + i * 0.137 + pi * 0.31) % 1);
+      circ(pl.x + Math.sin(i * 7.3 + pi) * 9, pl.y - rise * HGT * 0.82,
+        2.4 - rise * 1.1, "#fff7d6", 0.75 - rise * 0.55);
+    }
+    poly([[pl.x - 17, pl.y - 5], [pl.x - 3, pl.y - 7], [pl.x, pl.y - 19], [pl.x + 3, pl.y - 7],
+          [pl.x + 17, pl.y - 5], [pl.x + 3, pl.y - 3], [pl.x, pl.y + 7], [pl.x - 3, pl.y - 3]],
+      "#ffffff", 0.9);
+    circ(pl.x, pl.y - 5, 5.5, "#ffe9a8");
   });
 }
 function drawGate(g) { // ion gate: electric-cyan hoop
@@ -525,7 +547,7 @@ function drawForeground() {
 }
 function drawSounder(x, y, s, col) {
   // weather sounder: white balloon, orange band, instrument box, blinking beacon
-  ell(x, y - s * 2.3, s * 1.05, s * 1.28, "#f4f9ff");
+  ell(x, y - s * 2.3, s * 1.05, s * 1.28, "#b9cddd");
   ell(x, y - s * 2.3, s * 1.05, s * 0.34, col);
   ell(x - s * 0.38, y - s * 2.8, s * 0.36, s * 0.55, "rgba(160,210,245,0.75)");
   poly([[x - s * 0.15, y - s * 1.15], [x + s * 0.15, y - s * 1.15], [x, y - s * 0.85]], col);
@@ -605,13 +627,13 @@ function drawPlane() {
   [-88, 88].forEach(off => {
     const sx = p.x + off - S.bank * 30, sy = p.y + 6;
     const tx = p.x + off * 1.7 - S.bank * 190, ty = clamp(p.y + 235 - S.alt * 0.3, 520, 690);
-    poly([[sx - 7, sy], [sx + 7, sy], [tx + 74, ty], [tx - 74, ty]], "rgba(255,233,168,0.20)");
-    ell(tx, ty, 78, 15, "#fff3c4", 0.30);
+    poly([[sx - 6, sy], [sx + 6, sy], [tx + 52, ty], [tx - 52, ty]], "rgba(255,233,168,0.10)");
+    ell(tx, ty, 56, 12, "#fff3c4", 0.22);
   });
   ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.bank * 0.42); ctx.scale(0.98, 0.98);
   const WH = "#f4f9ff", OR = C.orange, OD = C.orangeDk;
   // wingtip vortices tinted by aurora
-  [-222, 222].forEach(wx => {
+  [-282, 282].forEach(wx => {
     ctx.beginPath(); ctx.moveTo(wx, -34);
     ctx.quadraticCurveTo(wx * 1.06, 60, wx * 0.92 - S.bank * 60, 152);
     ctx.strokeStyle = "rgba(61,255,200,0.30)"; ctx.lineWidth = 6; ctx.stroke();
@@ -622,56 +644,67 @@ function drawPlane() {
     poly([[bx - 13, -18], [bx + 13, -18], [bx + 17, 62], [bx - 17, 62]], WH);
     poly([[bx - 13, -18], [bx - 4, -18], [bx - 6, 62], [bx - 17, 62]], "#cfe2f2");
     poly([[bx - 15, 34], [bx + 15, 34], [bx + 16, 46], [bx - 16, 46]], OR);
-    // tall fin on each boom
-    poly([[bx - 14, 62], [bx + 14, 62], [bx + 9, -8], [bx - 7, -18]], OR);
-    poly([[bx - 7, -18], [bx + 9, -8], [bx + 8, 8], [bx - 5, 0]], WH);
-    text("04", bx + 1, 38, 14, "#ffffff", "center");
+    // tall swept fin on each boom, rising clear above the wing line:
+    // the twin-tail silhouette is what reads "fixed-wing" from behind
+    poly([[bx - 15, 62], [bx + 15, 62], [bx + 10, -46], [bx - 4, -62]], OR);
+    poly([[bx - 4, -62], [bx + 10, -46], [bx + 9, -28], [bx - 3, -40]], WH);
+    poly([[bx - 13, 30], [bx + 14, 30], [bx + 13, 42], [bx - 14, 42]], "#123a7d");
+    text("04", bx + 1, 12, 15, "#ffffff", "center");
   });
-  // tailplane joining the booms
-  poly([[-152, 44], [152, 44], [126, 72], [-126, 72]], OD);
-  poly([[-152, 44], [-126, 72], [-88, 64], [-112, 40]], OR);
-  poly([[152, 44], [126, 72], [88, 64], [112, 40]], OR);
-  line(-146, 56, 146, 56, "#7a3200", 2.5);
-  // skis + struts
-  [-72, 72].forEach(fx => {
-    line(fx * 0.45, 30, fx, 84, OD, 7); line(fx * 0.85, 26, fx, 84, OD, 6);
-    poly([[fx - 34, 96], [fx + 30, 96], [fx + 44, 84], [fx + 34, 104], [fx - 30, 104]], OR);
-    poly([[fx - 34, 96], [fx + 30, 96], [fx + 32, 100], [fx - 32, 100]], WH);
-    ell(fx, 108, 40, 5, "#ffffff", 0.55);
+  // tailplane joining the booms: white top surface, orange tips only
+  poly([[-140, 48], [140, 48], [118, 68], [-118, 68]], WH);
+  poly([[-140, 48], [-118, 68], [-86, 62], [-106, 45]], OR);
+  poly([[140, 48], [118, 68], [86, 62], [106, 45]], OR);
+  line(-134, 58, 134, 58, "#8fb0cc", 2.5);
+  // skis tucked half-up against the belly in flight (only the landing
+  // frame drops them): narrow dark runners, not helicopter skids
+  const skiDrop = S.mode === "log" ? 1 : 0.42;
+  [-58, 58].forEach(fx => {
+    const sy = 62 + skiDrop * 30;
+    line(fx * 0.45, 30, fx, sy, "#33424f", 5); line(fx * 0.85, 26, fx, sy, "#33424f", 4);
+    poly([[fx - 17, sy + 8], [fx + 15, sy + 8], [fx + 24, sy - 2], [fx + 17, sy + 14], [fx - 15, sy + 14]], "#1e2e42");
+    poly([[fx - 17, sy + 8], [fx + 15, sy + 8], [fx + 16, sy + 11], [fx - 16, sy + 11]], OR);
+    ell(fx, sy + 17, 22, 4, "#ffffff", 0.4);
   });
-  line(-72, 92, 72, 92, OD, 5);
-  // main wing, white with orange tips and cyan tip strips
-  poly([[-236, -54], [-52, -32], [52, -32], [236, -54], [228, -26], [52, -10], [-52, -10], [-228, -26]],
-    grad(0, -58, 0, -6, [[0, "#ffffff"], [0.55, "#e6f1fb"], [1, "#b9d2e8"]]));
-  poly([[-228, -26], [228, -26], [222, -18], [-222, -18]], "#7d9dbd");
-  poly([[-236, -54], [-178, -46], [-174, -21], [-228, -26]], OR);
-  poly([[236, -54], [178, -46], [174, -21], [228, -26]], OR);
-  poly([[-236, -54], [-208, -50], [-205, -24], [-228, -26]], "#22d3cc");
-  poly([[236, -54], [208, -50], [205, -24], [228, -26]], "#22d3cc");
-  [-198, 198].forEach(rx => { circ(rx, -36, 13, "#123a7d"); circ(rx, -36, 8.5, WH); circ(rx, -36, 4.5, OR); });
-  line(-234, -53, -54, -31, "#3dffc8", 4); line(54, -31, 234, -53, "#3dffc8", 4);
+  line(-58, 62 + skiDrop * 30, 58, 62 + skiDrop * 30, "#33424f", 4);
+  // main wing: long tapered span, clearly wider than the fuselage is
+  // tall, white with orange tips and cyan tip strips
+  poly([[-292, -62], [-52, -32], [52, -32], [292, -62], [282, -30], [52, -10], [-52, -10], [-282, -30]],
+    grad(0, -66, 0, -6, [[0, "#ffffff"], [0.55, "#e6f1fb"], [1, "#b9d2e8"]]));
+  poly([[-282, -30], [282, -30], [274, -21], [-274, -21]], "#7d9dbd");
+  poly([[-292, -62], [-224, -52], [-219, -25], [-282, -30]], OR);
+  poly([[292, -62], [224, -52], [219, -25], [282, -30]], OR);
+  poly([[-292, -62], [-260, -57], [-256, -28], [-282, -30]], "#22d3cc");
+  poly([[292, -62], [260, -57], [256, -28], [282, -30]], "#22d3cc");
+  [-246, 246].forEach(rx => { circ(rx, -42, 13, "#123a7d"); circ(rx, -42, 8.5, WH); circ(rx, -42, 4.5, OR); });
+  line(-290, -61, -54, -31, "#3dffc8", 4); line(54, -31, 290, -61, "#3dffc8", 4);
   line(-52, -32, 52, -32, "#b8ffe9", 3);
-  line(-228, -32, -60, -16, "#8fb0cc", 2.5); line(228, -32, 60, -16, "#8fb0cc", 2.5);
-  circ(-234, -42, 12, "#ff2a55", 0.35); circ(-234, -42, 7, "#ff2a55");
-  circ(234, -42, 12, "#00ff88", 0.35); circ(234, -42, 7, "#00ff88");
+  line(-282, -37, -60, -16, "#8fb0cc", 2.5); line(282, -37, 60, -16, "#8fb0cc", 2.5);
+  // nav lights with layered halos: port red, starboard green
+  [[-290, "#ff3b30"], [290, "#28e07b"]].forEach(nl => {
+    circ(nl[0], -48, 19, nl[1], 0.14); circ(nl[0], -48, 12, nl[1], 0.28);
+    circ(nl[0], -48, 6.5, nl[1]);
+  });
   // beacon pods under the wing: six racks, lit orange when armed/synced
   for (let i = 0; i < 6; i++) {
     const side = i < 3 ? -1 : 1, k = i % 3;
-    const px2 = side * (86 + k * 52), py2 = -6 + k * 2;
+    const px2 = side * (92 + k * 58), py2 = -8 + k * 2;
     const armed = i < S.chain.length;
     line(px2, py2 - 12, px2, py2 - 2, "#33424f", 4);
-    if (armed) circ(px2, py2 + 14, 23, "rgba(255,150,40,0.35)");
-    ell(px2, py2 + 14, 13, 21, armed ? POD_COLS[i] : "#1b314c");
-    ell(px2 - 3.5, py2 + 4, 3.6, 8, armed ? "#ffe9c4" : "#8fb0cc");
-    if (armed) { circ(px2, py2 + 26, 9, "#ffb84d", 0.35); circ(px2, py2 + 26, 4.6, "#ffe9a8"); }
-    else circ(px2, py2 + 26, 3.4, "#31496a");
+    if (armed) circ(px2, py2 + 10, 15, "rgba(255,150,40,0.30)");
+    // slim dark capsule tucked to the wing; only the nose glows when armed
+    ell(px2, py2 + 10, 8, 15, "#1e2e42");
+    ell(px2, py2 + 3, 8, 6, armed ? POD_COLS[i] : "#31496a");
+    ell(px2 - 2.4, py2 + 6, 2.2, 6, armed ? "#ffe9c4" : "#8fb0cc");
+    if (armed) { circ(px2, py2 + 21, 7, "#ffb84d", 0.35); circ(px2, py2 + 21, 3.6, "#ffe9a8"); }
+    else circ(px2, py2 + 21, 2.6, "#31496a");
     // rack number stencilled on the pylon and a slow pulse ring on armed
     // pods, so the salvo state survives a glance at thumbnail size
     text(String(i + 1), px2, py2 - 16, 10, armed ? "#ffb84d" : "#8fb0cc", "center");
     if (armed) {
-      const pulseR = 17 + Math.sin(S.t * 4.4 + i * 1.1) * 3.5;
+      const pulseR = 12 + Math.sin(S.t * 4.4 + i * 1.1) * 2.5;
       ctx.beginPath();
-      ctx.ellipse(px2, py2 + 14, pulseR * 0.82, pulseR * 1.18, 0, 0, Math.PI * 2);
+      ctx.ellipse(px2, py2 + 10, pulseR * 0.82, pulseR * 1.18, 0, 0, Math.PI * 2);
       ctx.strokeStyle = "rgba(255,184,77,0.55)";
       ctx.lineWidth = 2;
       ctx.stroke();
@@ -692,15 +725,22 @@ function drawPlane() {
     .forEach(d => { circ(d[0] * 1.35, d[1], 7, d[2], 0.4); circ(d[0] * 1.35, d[1], 3.4, d[2]); });
   poly([[-17, -74], [-6, -77], [-13, -44], [-20, -47]], "rgba(255,255,255,0.55)");
   line(0, -78, 0, -28, "#0d2c46", 3);
-  // nose engine + prop disc (round, rim-lit, offset shadow so it reads as a prop)
-  ell(0, -90, 24, 13, OD);
+  // nose engine: no halo prop disc (it read as a helicopter rotor).
+  // Just a spinner cap and two faint blade arcs peeking past the cowling.
+  ell(0, -86, 17, 9, "#1e2e42");
   const pa = S.t * 40;
-  ell(4, -94, 48, 36, "rgba(6,16,40,0.35)");
-  ell(0, -98, 46, 35, "rgba(220,240,255,0.18)");
-  ctx.beginPath(); ctx.ellipse(0, -98, 46, 35, 0, 0, Math.PI * 2);
-  ctx.strokeStyle = "rgba(244,249,255,0.9)"; ctx.lineWidth = 4.5; ctx.stroke();
-  line(Math.cos(pa) * -42, -98 + Math.sin(pa) * -31, Math.cos(pa) * 42, -98 + Math.sin(pa) * 31, "rgba(220,240,255,0.35)", 6);
-  circ(0, -98, 8, C.amber);
+  [-1, 1].forEach(side => {
+    ctx.beginPath();
+    ctx.ellipse(side * 26, -88, 22, 26, 0, side < 0 ? 2.2 : -0.9, side < 0 ? 4.1 : 0.9);
+    ctx.strokeStyle = "rgba(220,240,255,0.32)"; ctx.lineWidth = 4; ctx.stroke();
+  });
+  line(Math.cos(pa) * -26, -88 + Math.sin(pa) * -20, Math.cos(pa) * 26, -88 + Math.sin(pa) * 20, "rgba(220,240,255,0.18)", 4);
+  circ(0, -88, 4.5, C.amber);
+  // central vertical fin at the tail, nearest the camera: an orange
+  // wedge below the fuselage with the tailplane crossing it (cruciform)
+  poly([[-13, 58], [13, 58], [6, 104], [-6, 104]], OR);
+  poly([[-13, 58], [0, 58], [0, 104], [-6, 104]], "#ff9440");
+  poly([[-7, 92], [7, 92], [6, 104], [-6, 104]], WH);
   for (let i = 0; i < 4; i++) circ(-28 + Math.sin(S.t * 9 + i) * 5, 64 + i * 17, 5 + i * 3.4, "#ffffff", 0.20 - i * 0.04);
   ctx.restore();
   if (S.alt < 60) [-72, 72].forEach(fx => { // snow spray off the skis
@@ -748,7 +788,7 @@ function drawHUD() {
   rrect(W / 2 - 52, hy + 56, 104, 30, 6, "rgba(6,18,38,0.86)", C.amber, 2);
   text("HDG " + String(Math.round(S.hdg) % 360).padStart(3, "0") + "°", W / 2, hy + 72, 16, "#ffffff", "center");
   tape(18, 178, 64, 232, S.spd, "KT", "SPD", 20, v => String(v));
-  if (S.mode !== "log") tape(W - 82, 178, 64, 232, S.alt, "FT", "ALT", 100, v => String(v));
+  tape(W - 82, 178, 64, 232, S.alt, "FT", "ALT", 100, v => String(v));
   rrect(14, 14, 196, 66, 10, "rgba(6,20,40,0.42)");
   text(String(S.score).padStart(6, "0"), 26, 40, 29, "#ffffff", "left");
   text("SYNC ×" + S.combo + " · " + S.delivered + " LIT", 27, 68, 13.5, C.mint, "left");
@@ -824,49 +864,39 @@ function drawPanel() {
 function drawTitle() {
   // narrow card, no live HUD behind it: the polar night sells the game,
   // the card only names it and states the one-line contract
-  rrect(56, 124, 440, 462, 18, "rgba(5,13,28,0.82)", "#00f0ff", 1.5);
-  text("AURORA", 92, 198, 66, "#ffffff", "left");
-  text("RELAY", 92, 264, 66, "#00f5d4", "left");
-  text("Arm pods. Thread ion gates. Light RWY 36.", 94, 318, 17.5, "#c8ecff", "left", "normal");
-  const lines = [
-    "Brush weather sounders to arm beacon pods.",
-    "Skim the ice to charge. Dodge blizzards.",
-    "SPACE ignition-drops the salvo. 90 seconds.",
-  ];
-  lines.forEach((l, i) => text(l, 94, 352 + i * 27, 15.5, C.cream, "left", "normal"));
-  const mapY = 472;
-  line(110, mapY, 442, mapY, "rgba(184,255,233,0.35)", 2);
-  [[110, "SOUNDERS"], [276, "ION GATE"], [442, "RWY 36"]].forEach((stop, i) => {
+  rrect(56, 140, 400, 392, 18, "rgba(5,13,28,0.82)", "#00f0ff", 1.5);
+  text("AURORA", 90, 212, 62, "#ffffff", "left");
+  text("RELAY", 90, 276, 62, "#00f5d4", "left");
+  text("Arm pods · Thread ion gates · Light RWY 36", 92, 326, 16, "#c8ecff", "left", "normal");
+  const mapY = 392;
+  line(104, mapY, 408, mapY, "rgba(184,255,233,0.35)", 2);
+  [[104, "SOUNDERS"], [256, "ION GATE"], [408, "RWY 36"]].forEach((stop, i) => {
     circ(stop[0], mapY, i === 2 ? 9 : 7, i === 2 ? C.orange : C.mint, 0.35);
     circ(stop[0], mapY, i === 2 ? 5 : 3.8, i === 2 ? "#ffe9a8" : "#b8ffe9");
     text(stop[1], stop[0], mapY - 18, 11, C.hud, "center");
     if (i < 2) {
-      const midX = (stop[0] + [276, 442][i]) / 2;
+      const midX = (stop[0] + [256, 408][i]) / 2;
       poly([[midX - 5, mapY - 5], [midX + 6, mapY], [midX - 5, mapY + 5]], "rgba(255,184,77,0.9)");
     }
   });
-  rrect(94, 502, 300, 56, 10, "#ff6b1a");
-  line(94, 504, 394, 504, "#ffd166", 2.5);
-  text("CLICK / ENTER TO FLY", 244, 531, 18, "#ffffff", "center");
+  rrect(90, 442, 332, 60, 10, "#ff6b1a");
+  line(90, 444, 422, 444, "#ffd166", 2.5);
+  text("CLICK / ENTER TO FLY", 256, 473, 19, "#ffffff", "center");
 }
 function drawWhipBurst() {
   // the runway actually lights: layered warm glow over the strip, then a
   // dark band so the banner never fights pillars or snow peaks
   const rp0 = proj(S.ringX, 0, S.ringZ), gy = seaY(S.ringZ) - 24;
-  ell(rp0.x, gy, 300, 86, "#ff7b00", 0.20);
-  ell(rp0.x, gy, 205, 58, "#ffb84d", 0.28);
-  ell(rp0.x, gy, 120, 34, "#fff5b8", 0.38);
-  ctx.fillStyle = "rgba(4,10,22,0.72)"; ctx.fillRect(0, 92, W, 142);
-  ctx.save(); ctx.translate(W / 2, 150); ctx.rotate(-0.045);
-  for (let i = 0; i < 12; i++) {
-    const a = i / 12 * Math.PI * 2;
-    line(Math.cos(a) * 230, Math.sin(a) * 44, Math.cos(a) * 292, Math.sin(a) * 58, C.amber, 5, 0.8);
-  }
-  text("IGNITION DROP!", 3, 3, 60, "rgba(6,16,36,0.85)", "center");
-  text("IGNITION DROP!", 0, 0, 60, C.amber, "center");
-  text("IGNITION DROP!", -2, -2, 60, "#ffffff", "center");
+  ell(rp0.x, gy, 230, 62, "#ff7b00", 0.13);
+  ell(rp0.x, gy, 155, 42, "#ffb84d", 0.18);
+  ell(rp0.x, gy, 88, 25, "#fff5b8", 0.26);
+  ctx.fillStyle = "rgba(4,10,22,0.55)"; ctx.fillRect(0, 104, W, 118);
+  ctx.save(); ctx.translate(W / 2, 152); ctx.rotate(-0.03);
+  text("IGNITION DROP!", 3, 3, 52, "rgba(6,16,36,0.85)", "center");
+  text("IGNITION DROP!", 0, 0, 52, C.amber, "center");
+  text("IGNITION DROP!", -2, -2, 52, "#ffffff", "center");
   ctx.restore();
-  text((S.lastDropN || 5) + " PODS × SYNC ×" + S.combo + "  →  +" + ((S.lastDropN || 5) * 120 * S.combo) + "  ·  RUNWAY LIT", W / 2, 212, 23, "#ffe066", "center");
+  text((S.lastDropN || 5) + " PODS × SYNC ×" + S.combo + "  →  +" + ((S.lastDropN || 5) * 120 * S.combo) + "  ·  RUNWAY LIT", W / 2, 204, 22, "#ffe066", "center");
   const rp = proj(S.ringX, 0, S.ringZ), by = seaY(S.ringZ) - 30;
   [[150, 42, 0.85, 4], [205, 56, 0.45, 2.5]].forEach(r => {
     ctx.beginPath(); ctx.ellipse(rp.x, by, r[0], r[1], 0, 0, Math.PI * 2);
@@ -875,35 +905,37 @@ function drawWhipBurst() {
   text("+600", rp.x + 98, by - 106, 21, "#ffe875", "center");
 }
 function drawLog() {
-  const x = 742, y = 118, w = 470, h = 420;
-  rrect(x, y, w, h, 14, "rgba(244,249,255,0.97)", "#ff7a1a", 3);
-  text("FLIGHT LOG", x + 34, y + 46, 31, C.ink, "left");
-  text("Aurora Relay · RIME-04 · RWY 36 ICE", x + 34, y + 80, 15, "#4d6a8a", "left", "normal");
-  line(x + 34, y + 100, x + w - 34, y + 100, "#c4d8ea", 2);
+  // dark aurora-glass card, right edge clear of the ALT tape
+  const x = 672, y = 118, w = 430, h = 420;
+  rrect(x, y, w, h, 14, "rgba(10,22,40,0.88)", "#f5a623", 2);
+  rrect(x + 5, y + 5, w - 10, h - 10, 11, null, "rgba(56,232,214,0.25)", 1);
+  text("FLIGHT LOG", x + 34, y + 46, 31, "#f2f7fa", "left");
+  text("Aurora Relay · RIME-04 · RWY 36 ICE", x + 34, y + 80, 15, "#9fc6dd", "left", "normal");
+  line(x + 34, y + 100, x + w - 34, y + 100, "rgba(159,198,221,0.35)", 2);
   const rows = [
     ["Pods armed", String(S.hooked)], ["Beacons lit", String(S.delivered)],
     ["Best SYNC", "×" + S.bestCombo], ["Final score", String(S.score)],
     ["Landing", S.logGrade || "GREASED · SKIS DOWN"],
   ];
   rows.forEach((r, i) => {
-    text(r[0], x + 34, y + 138 + i * 44, 18, "#4d6a8a", "left", "normal");
-    text(r[1], x + w - 34, y + 138 + i * 44, 21, C.ink, "right");
-    line(x + 34, y + 156 + i * 44, x + w - 34, y + 156 + i * 44, "#dceaf6", 1.5);
+    text(r[0], x + 34, y + 138 + i * 44, 18, "#9fc6dd", "left", "normal");
+    text(r[1], x + w - 34, y + 138 + i * 44, 21, "#ffc857", "right");
+    line(x + 34, y + 156 + i * 44, x + w - 34, y + 156 + i * 44, "rgba(159,198,221,0.22)", 1.5);
   });
-  ctx.save(); ctx.translate(x + w - 104, y + 46); ctx.rotate(-0.16);
-  ctx.beginPath(); ctx.ellipse(0, 0, 80, 30, 0, 0, Math.PI * 2);
-  ctx.strokeStyle = C.orangeDk; ctx.lineWidth = 3.5; ctx.stroke();
-  text("RUNWAY LIT", 0, 0, 20, C.orangeDk, "center");
+  ctx.save(); ctx.translate(x + w - 84, y + 44); ctx.rotate(-0.16);
+  ctx.beginPath(); ctx.ellipse(0, 0, 66, 25, 0, 0, Math.PI * 2);
+  ctx.strokeStyle = "#ff9440"; ctx.lineWidth = 3; ctx.stroke();
+  text("RUNWAY LIT", 0, 0, 16.5, "#ff9440", "center");
   ctx.restore();
   const debrief = S.delivered >= 12
-    ? "Debrief: the strip glows end to end. The storm can wait."
+    ? "Debrief: the strip glows end to end."
     : S.delivered >= 6
-      ? "Debrief: enough beacons to land by. One more relay tomorrow."
+      ? "Debrief: enough beacons to land by."
       : S.hooked >= 6
-        ? "Debrief: pods armed but unspent — drop earlier, drop greedier."
-        : "Debrief: brush the sounders, thread the gates, then salvo.";
-  text(debrief, x + 34, y + h - 62, 14.5, "#4d6a8a", "left", "normal");
-  text("Press R / ENTER to fly the relay again", x + 34, y + h - 34, 15.5, "#4d6a8a", "left", "normal");
+        ? "Debrief: pods unspent — drop greedier."
+        : "Debrief: brush, thread, then salvo.";
+  text(debrief, x + 34, y + h - 62, 14.5, "#9fc6dd", "left", "normal");
+  text("Press R / ENTER to fly again", x + 34, y + h - 34, 15.5, "#9fc6dd", "left", "normal");
 }
 function draw() {
   ctx.save();
@@ -1164,13 +1196,17 @@ function stageShot(name) {
     { x: -0.48, alt: 336, z: 0.62, col: "#ff7a1a", got: false, bob: 3.1 },
     { x: 0.68, alt: 296, z: 0.80, col: "#ffd166", got: false, bob: 5.0 },
   ];
+  // keep the centre of the frame clean dark ice so the white airframe
+  // pops: ridges live at the edges in showcase frames
+  S.islands.forEach((isl, i) => { isl.x = (i % 2 ? 1 : -1) * (0.95 + (i % 3) * 0.28); });
+  S.clouds.forEach((c, i) => { c.x = (i % 2 ? 1 : -1) * (0.95 + (i % 3) * 0.22); });
   S.storms = [{ x: -1.05, alt: 330, z: 0.62 }, { x: 1.1, alt: 200, z: 0.9 }];
   S.currents = [{ x: -0.5, alt: 150, z: 0.42 }];
   const pods5 = POD_COLS.slice(0, 5).map(col => ({ col }));
   if (name === "title") {
     S.gates = [{ x: 0.85, alt: 380, z: 0.55, hit: false }, { x: -0.4, alt: 180, z: 0.9, hit: true }];
     Object.assign(S, { mode: "title", px: 0.66, py: -0.08, bank: -0.34, spd: 128, alt: 261, hdg: 33,
-      chain: pods5.slice(0, 3), score: 0, combo: 4, delivered: 0, timeLeft: 90, whipCharge: 0.55, ringX: 0.34, ringZ: 0.58, pillars: [] });
+      chain: pods5.slice(0, 3), score: 0, combo: 4, delivered: 0, timeLeft: 90, whipCharge: 0.55, ringX: 0.27, ringZ: 0.58, pillars: [] });
   } else if (name === "whip" || name === "flare") {
     S.gates = [{ x: -0.55, alt: 260, z: 0.50, hit: false }, { x: -0.55, alt: 260, z: 0.88, hit: true }];
     Object.assign(S, { mode: "whip", px: -0.08, py: -0.72, bank: 0.66, spd: 214, alt: 47, hdg: 41,
@@ -1200,7 +1236,7 @@ function stageShot(name) {
   } else { // play — the cover
     S.gates = [{ x: 0.04, alt: 302, z: 0.50, hit: false }, { x: -0.52, alt: 150, z: 0.88, hit: true }];
     Object.assign(S, { mode: "play", px: -0.38, py: -0.06, bank: -0.5, spd: 147, alt: 213, hdg: 36,
-      chain: pods5, score: 1847, combo: 6, delivered: 6, hooked: 11, timeLeft: 63, whipCharge: 0.73, ringX: 0.44, ringZ: 0.48, pillars: [], gust: 0.55 });
+      chain: pods5, score: 1847, combo: 6, delivered: 6, hooked: 11, timeLeft: 63, whipCharge: 0.73, ringX: 0.28, ringZ: 0.48, pillars: [], gust: 0.55 });
     S.msg = ""; S.msgT = 0;
   }
   draw();
